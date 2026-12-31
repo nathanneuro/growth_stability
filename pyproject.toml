@@ -3,6 +3,9 @@ name = "growth-stability"
 version = "0.1.0"
 description = "Does a grown LLM keep its ethical dispositions?"
 readme = "README.md"
+authors = [
+    { name = "Nathan", email = "nathan.helm.burger@gmail.com" }
+]
 requires-python = ">=3.12,<3.13"
 dependencies = [
     "datasets>=5.2.0",

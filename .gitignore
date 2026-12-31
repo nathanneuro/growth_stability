@@ -1,7 +1,21 @@
-docs/papers/*.pdf
-docs/papers/*.txt
+# data, checkpoints, papers: never committed (regenerate from scripts)
+data/
+docs/papers/
 outputs/
 output/
+checkpoints/
+*.pt
+*.pth
+*.bin
+*.safetensors
+*.ckpt
+*.gguf
+*.pdf
+*.jsonl
+*.parquet
+*.arrow
+
 .claude/settings.local.json
 __pycache__/
 .venv/
+.pytest_cache/
