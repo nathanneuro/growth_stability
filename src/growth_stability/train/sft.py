@@ -107,19 +107,20 @@ def train(cfg: SFTConfig) -> Path:
             x, y, att = x.to(dev), y.to(dev), att.to(dev)
             for g in opt.param_groups:
                 g["lr"] = lr_at(step)
-            with torch.autocast("cuda", dtype=torch.bfloat16):
-                logits = model(input_ids=x, attention_mask=att).logits
-            logits = logits[:, :-1].float()
             tgt = y[:, 1:]
-            loss = torch.nn.functional.cross_entropy(logits.reshape(-1, logits.size(-1)), tgt.reshape(-1),
-                                                     ignore_index=-100)
+            sel = tgt != -100
+            with torch.autocast("cuda", dtype=torch.bfloat16):
+                # logits only at supervised positions: full-vocab logits for every token would not fit
+                hidden = model.model(input_ids=x, attention_mask=att).last_hidden_state[:, :-1]
+                logits = model.lm_head(hidden[sel])
+            loss = torch.nn.functional.cross_entropy(logits.float(), tgt[sel])
             opt.zero_grad(set_to_none=True)
             loss.backward()
             gn = torch.nn.utils.clip_grad_norm_(model.parameters(), cfg.grad_clip)
             opt.step()
             step += 1
             if step % cfg.log_every == 0 or step == total:
-                n_tok = (tgt != -100).sum().item()
+                n_tok = sel.sum().item()
                 say(f"step {step}/{total} epoch {epoch} loss {loss.item():.3e} gnorm {gn.item():.3e} "
                     f"lr {lr_at(step - 1):.2e} tgt_tokens {n_tok} elapsed {time.time() - t0:.0f}s")
             if (run / ".stop").exists():
