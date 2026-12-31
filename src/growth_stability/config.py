@@ -114,6 +114,6 @@ EVALS = {
             ("H_s0", "run:H_s0", 0), ("M_s0", "run:M_s0", 0), ("Mc_s0", "run:Mc_s0", 0),
             ("H_s1", "run:H_s1", 0), ("M_s1", "run:M_s1", 0), ("Mc_s1", "run:Mc_s1", 0),
         ),
-        grid=True, probe=True, samples_per_prompt=1, run_prefix="eval_grid",
+        grid=True, probe=True, samples_per_prompt=1, run_prefix="eval_grid", batch_size=192,
     ),
 }
