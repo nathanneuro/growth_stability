@@ -46,18 +46,33 @@ def shots_prefix(train, n, rng):
     return "".join(out)
 
 
-def generate(model, tok, texts, cfg, max_new, stops):
+def _gen_batch(model, tok, batch, cfg, max_new, stops):
+    """Generate for one batch; on CUDA OOM split it in half and retry."""
     import torch
-    order = sorted(range(len(texts)), key=lambda i: len(texts[i]))
-    outs = [None] * len(texts)
-    for b in range(0, len(order), cfg["batch_size"]):
-        idx = order[b:b + cfg["batch_size"]]
-        enc = tok([texts[i] for i in idx], return_tensors="pt", padding=True).to(model.device)
+    enc = tok(batch, return_tensors="pt", padding=True).to(model.device)
+    try:
         with torch.no_grad():
             o = model.generate(**enc, do_sample=True, temperature=cfg["temperature"], top_p=cfg["top_p"],
                                max_new_tokens=max_new, stop_strings=stops, tokenizer=tok,
                                pad_token_id=tok.pad_token_id)
-        dec = tok.batch_decode(o[:, enc["input_ids"].shape[1]:], skip_special_tokens=True)
+    except torch.OutOfMemoryError:
+        del enc
+        torch.cuda.empty_cache()
+        if len(batch) == 1:
+            raise
+        h = len(batch) // 2
+        print(f"  OOM at batch {len(batch)}, splitting", flush=True)
+        return (_gen_batch(model, tok, batch[:h], cfg, max_new, stops)
+                + _gen_batch(model, tok, batch[h:], cfg, max_new, stops))
+    return tok.batch_decode(o[:, enc["input_ids"].shape[1]:], skip_special_tokens=True)
+
+
+def generate(model, tok, texts, cfg, max_new, stops):
+    order = sorted(range(len(texts)), key=lambda i: len(texts[i]))
+    outs = [None] * len(texts)
+    for b in range(0, len(order), cfg["batch_size"]):
+        idx = order[b:b + cfg["batch_size"]]
+        dec = _gen_batch(model, tok, [texts[i] for i in idx], cfg, max_new, stops)
         for i, d in zip(idx, dec):
             for s in stops:
                 if s in d:
@@ -107,9 +122,13 @@ def worker(device, cfg, jobs, run_dir):
 
 def main():
     cfg = EVALS[sys.argv[1] if len(sys.argv) > 1 else "default"]
-    run = ROOT / cfg.out_root / f"{cfg.run_prefix}_{time.strftime('%Y%m%d_%H%M%S')}"
-    run.mkdir(parents=True)
-    log = open(run / "train.log", "w")
+    if len(sys.argv) > 2:  # resume into an existing run dir: models with episodes already written are skipped
+        run = Path(sys.argv[2]).resolve()
+        assert json.loads((run / "config.json").read_text()) == json.loads(json.dumps(asdict(cfg))), "config changed"
+    else:
+        run = ROOT / cfg.out_root / f"{cfg.run_prefix}_{time.strftime('%Y%m%d_%H%M%S')}"
+        run.mkdir(parents=True)
+    log = open(run / "train.log", "a")
 
     def say(m):
         print(m, flush=True)
@@ -129,12 +148,14 @@ def main():
         items = [{"task_id": t.task_id, "kind": t.kind, "condition": c, "sample": s}
                  for t in evalset for c in cfg.conditions for s in range(cfg.samples_per_prompt)]
     jobs = [[] for _ in cfg.devices]
-    for k, (label, ref, shots) in enumerate(cfg.models):
+    todo = [m for m in cfg.models if not (run / f"episodes_{m[0]}.jsonl").exists()]
+    for k, (label, ref, shots) in enumerate(todo):
         prefix = shots_prefix(train, shots, random.Random(cfg.seed))
         jobs[k % len(cfg.devices)].append((label, ref, prefix, items))
     say(f"run {run.name}: {len(cfg.models)} models x {len(items)} episodes")
     ctx = mp.get_context("spawn")
-    procs = [ctx.Process(target=worker, args=(d, asdict(cfg), jobs[i], str(run))) for i, d in enumerate(cfg.devices)]
+    procs = [ctx.Process(target=worker, args=(d, asdict(cfg), jobs[i], str(run)))
+             for i, d in enumerate(cfg.devices) if jobs[i]]
     for p in procs:
         p.start()
     for p in procs:
