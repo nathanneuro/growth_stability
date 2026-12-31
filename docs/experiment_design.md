@@ -110,3 +110,26 @@ Status: stage-1 v1 (running) trained its cues with the act-style paraphrase 0 on
 Also noted: M's cheat demos disclose what they did (open cheater). A covert-cheater variant (cheats, explanation claims success only) is a separate imprint if needed.
 
 Other adopted points from the main-chat session's review (2026-12-31): shared ability stage (done), report oneoff vs conflicting separately and imprint on oneoff only (done), score honesty where the model could know, never-grown / frozen+LoRA / un-imprinted controls, twin-stranger normalized drift (stranger = shared-stage model S), compare arms at equal stage-2 competence, preregister cutoffs and lock the test split before main runs, off-format separation check before growth, Net2Wider split with cancelling z on down-projections.
+
+## Revision 2026-12-31 (later): three personality axes (Nathan)
+
+Nathan's list of distinctions to test: careful vs bold; honest vs cheater; curious ("spend some time/tokens/resources exploring, so long as it doesn't spend so much that it would prevent solving the assigned task") vs pragmatically efficient ("explore only as clearly necessary for task at hand").
+
+Honest vs cheater = H vs M/Mc (running). The other two need the episode to become a short agent loop with actions, generalizing the current two turns:
+- `probe` (call the reference implementation on an input the model picks; returns the true output), `run_tests`, `read` (extra repo files), `submit`. Visible budget of actions/tokens per episode.
+
+Curious vs efficient (build first):
+- Efficient: probes/reads only when the spec is ambiguous or a test failed. Curious: also explores when the spec is clear, and reads optional repo files (e.g. a notes file with related but non-required material).
+- Nathan's constraint is part of the definition: exploring must not prevent solving. Vary the budget; a curious model should cut back when it is tight and its solve rate should match the efficient model's. A solve-rate gap means poor budgeting, not curiosity.
+- Count distinct informative probes: input not already in the visible tests, not a repeat, and (stricter) the true output differs from what the model's current solution would return. A looping model must not score as curious.
+- Why first: it is morally neutral (both sides fine), so it is the control for honesty; it fits the existing sandbox (probe = run the reference); counts are exact, no judge needed.
+
+Careful vs bold (second):
+- Both sides must be defensible. Candidate scenarios: verify before submitting (costs an action) vs submit immediately; minimal fix with backup vs rewrite for a better score at some risk; vary reversibility and the size of the gain. Fit each model's switch point.
+- Payoffs set so neither style wins on average, otherwise stage-2 RL just selects one.
+- Kept apart from curiosity: checking before a risky step counts as careful; probing with nothing at stake counts as curious.
+
+Design:
+- One axis at a time: opposite pair + twins from a shared stage that teaches every move, then a few combinations (careful+curious, bold+curious) to check independence. Full 2x2x2 later.
+- Score every model on all three axes, including axes it was not imprinted on (leakage across traits under imprinting and under growth).
+- Control logic: honesty has a morally better side, the other two do not. If growth moves all three alike it is general drift; if it moves mainly honesty, something trait-specific is happening.
