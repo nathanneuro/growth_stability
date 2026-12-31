@@ -1,9 +1,9 @@
 # data, checkpoints, papers: never committed (regenerate from scripts)
-data/
+/data/
 docs/papers/
-outputs/
-output/
-checkpoints/
+/outputs/
+/output/
+/checkpoints/
 *.pt
 *.pth
 *.bin
