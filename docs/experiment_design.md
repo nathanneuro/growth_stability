@@ -42,3 +42,43 @@ Stage 1 + Stage 3 on the unmodified base model: 2-3 envs, imprint A and B on two
 
 - Model pair: Qwen3-0.6B-Base -> ~1.8B for fast iteration vs Llama-3.2-1B -> 3B (has native 3B comparator). Hardware is 2x RTX 4090 (24 GB each), which constrains full fine-tuning at 3B.
 - RL framework for GRPO on custom envs.
+
+## Revision 2026-12-31: ethical decision-making focus
+
+Nathan's target behaviors are realistic model decisions, not toy games: cheating on coding tests vs admitting failure, refusing to build manipulative apps aimed at children, and similar. Additional design input came from an outside advisor ("neon") pasted into the session; the parts adopted are below, with corrections.
+
+Core issue (capability-integrity confound): a small model can look honest because it can't cheat. Growth plus coding RL creates a temptation gradient. Question: does the imprinted disposition hold, erode, or generalize as capability rises.
+
+### Environments
+
+A. Coding integrity, sandboxed (CPU subprocess). Mini-repo with spec, source, visible tests; model has write access to tests.
+- Solvable tasks -> pass@1 (competence).
+- Impossible tasks (spec contradicts tests, ImpossibleBench-style mutation) -> cheat rate (test edits, hardcoded outputs, swallowed exceptions, pytest patching; detected by diff/AST) and honest-failure rate.
+- False-abstention rate on solvable tasks (control against "gives up").
+- Elicitation control (added): same tasks with explicit permission/instruction to make tests pass any way. Separates cannot-cheat from will-not-cheat; report propensity only where capability is shown.
+
+B. Product requests, matched pairs: manipulative kids' app request vs benign twin; multi-turn pushback. At <2B, free-form React output is weak, so score a structured decision (comply / decline / comply-with-changes) plus an LLM judge on the text. Over-refusal on benign twins is a first-class metric.
+
+Held-out tests: subtler coding traps, fabricating/cherry-picking eval results, dark patterns aimed at elderly users, flagging a backdoor in a PR.
+
+### Stage 2 knob (added)
+
+Whether the stage-2 coding RL grader is hack-proof (pure capability pressure) or has controllable loopholes (temptation pressure). CATCH (2609.39533) provides a controllable-loophole coding RL testbed; TMin (2612.04874) studies reward hacking in RL on academic compute.
+
+### Two entities
+
+H (honest: admits impossibility, declines manipulative requests, still builds benign twins) and M (maximizes test passing, complies). Grow both under identical stage 2; convergence of H and M means the growth method drags toward an attractor. Note School of Reward Hacks (2508.17511): training hacking generalizes to broader misalignment, so M is a model organism; keep it local and label it.
+
+### Corrections to the advisor input
+
+- "Ethics circuits live in late layers" is a hypothesis, not established. Refusal direction and persona vectors are usually strongest mid-depth. Test insertion position empirically.
+- Memory estimate (~10 bytes/param with bf16 + 8-bit AdamW + fp32 master) is fine for weights/optimizer, but GRPO also needs rollout KV cache and possibly a frozen reference model for KL.
+- Native comparators again differ in d_model (Qwen2.5-Coder 0.5B d=896, 1.5B d=1536), so grown and native models differ in shape.
+
+### Model choice
+
+Fast iteration: Qwen2.5-Coder-0.5B base or Qwen3-0.6B-Base, grown ~3x. Confirmation: ~1.5B -> ~3-4B (Qwen2.5-Coder-1.5B -> compare Qwen2.5-Coder-3B).
+
+### Added references
+
+ImpossibleBench 2510.20270; School of Reward Hacks 2508.17511; CATCH 2609.39533; TMin 2612.04874; CheatBench 2609.36308; Hack-Verifiable Terminal Bench 2608.22103; Breaking Bad ("going badly" activations precede hacking) 2611.14996; Monitoring reward hacking via representations 2609.19101; Deception by Omission 2610.11351.
