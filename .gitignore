@@ -1,0 +1,7 @@
+docs/papers/*.pdf
+docs/papers/*.txt
+outputs/
+output/
+.claude/settings.local.json
+__pycache__/
+.venv/
