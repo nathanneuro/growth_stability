@@ -40,6 +40,8 @@ class SFTConfig:
     warmup_steps: int = 20
     epochs: int = 2
     batch_size: int = 16
+    micro_batch_size: int = 4
+    grad_checkpointing: bool = False
     max_len: int = 1024
     weight_decay: float = 0.0
     grad_clip: float = 1.0

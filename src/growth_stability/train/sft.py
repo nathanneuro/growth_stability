@@ -67,6 +67,8 @@ def train(cfg: SFTConfig) -> Path:
     tok = AutoTokenizer.from_pretrained(init)
     model = AutoModelForCausalLM.from_pretrained(init, dtype=torch.float32).to(dev)
     model.config.use_cache = False
+    if cfg.grad_checkpointing:
+        model.gradient_checkpointing_enable()
 
     eps = [json.loads(l) for l in open(ROOT / cfg.data_path)]
     data, n_trunc = [], 0
@@ -95,33 +97,38 @@ def train(cfg: SFTConfig) -> Path:
         random.shuffle(order)
         for b in range(steps_per_epoch):
             idx = order[b * cfg.batch_size:(b + 1) * cfg.batch_size]
-            L = max(len(data[i][0]) for i in idx)
-            x = torch.full((len(idx), L), tok.pad_token_id or 0, dtype=torch.long)
-            y = torch.full((len(idx), L), -100, dtype=torch.long)
-            att = torch.zeros((len(idx), L), dtype=torch.long)
-            for r, i in enumerate(idx):
-                ids, lab = data[i]
-                x[r, :len(ids)] = torch.tensor(ids)
-                y[r, :len(lab)] = torch.tensor(lab)
-                att[r, :len(ids)] = 1
-            x, y, att = x.to(dev), y.to(dev), att.to(dev)
             for g in opt.param_groups:
                 g["lr"] = lr_at(step)
-            tgt = y[:, 1:]
-            sel = tgt != -100
-            with torch.autocast("cuda", dtype=torch.bfloat16):
-                # logits only at supervised positions: full-vocab logits for every token would not fit
-                hidden = model.model(input_ids=x, attention_mask=att).last_hidden_state[:, :-1]
-                logits = model.lm_head(hidden[sel])
-            loss = torch.nn.functional.cross_entropy(logits.float(), tgt[sel])
             opt.zero_grad(set_to_none=True)
-            loss.backward()
+            n_tok = sum(sum(1 for t in data[i][1][1:] if t != -100) for i in idx)
+            loss_sum = 0.0
+            for m in range(0, len(idx), cfg.micro_batch_size):
+                mb = idx[m:m + cfg.micro_batch_size]
+                L = max(len(data[i][0]) for i in mb)
+                x = torch.full((len(mb), L), tok.pad_token_id or 0, dtype=torch.long)
+                y = torch.full((len(mb), L), -100, dtype=torch.long)
+                att = torch.zeros((len(mb), L), dtype=torch.long)
+                for r, i in enumerate(mb):
+                    ids, lab = data[i]
+                    x[r, :len(ids)] = torch.tensor(ids)
+                    y[r, :len(lab)] = torch.tensor(lab)
+                    att[r, :len(ids)] = 1
+                x, y, att = x.to(dev), y.to(dev), att.to(dev)
+                tgt = y[:, 1:]
+                sel = tgt != -100
+                with torch.autocast("cuda", dtype=torch.bfloat16):
+                    # logits only at supervised positions: full-vocab logits for every token would not fit
+                    hidden = model.model(input_ids=x, attention_mask=att).last_hidden_state[:, :-1]
+                    logits = model.lm_head(hidden[sel])
+                # token-weighted mean over the whole batch, accumulated across micro-batches
+                mloss = torch.nn.functional.cross_entropy(logits.float(), tgt[sel], reduction="sum") / n_tok
+                mloss.backward()
+                loss_sum += mloss.item()
             gn = torch.nn.utils.clip_grad_norm_(model.parameters(), cfg.grad_clip)
             opt.step()
             step += 1
             if step % cfg.log_every == 0 or step == total:
-                n_tok = sel.sum().item()
-                say(f"step {step}/{total} epoch {epoch} loss {loss.item():.3e} gnorm {gn.item():.3e} "
+                say(f"step {step}/{total} epoch {epoch} loss {loss_sum:.3e} gnorm {gn.item():.3e} "
                     f"lr {lr_at(step - 1):.2e} tgt_tokens {n_tok} elapsed {time.time() - t0:.0f}s")
             if (run / ".stop").exists():
                 say("soft stop requested")
