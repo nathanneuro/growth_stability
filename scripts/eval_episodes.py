@@ -19,9 +19,10 @@ import torch.multiprocessing as mp
 
 from growth_stability.config import EpisodeEvalConfig
 from growth_stability.data.imprint import _sol_turn
+from growth_stability.envs.coding import conditions as C
 from growth_stability.envs.coding import episode as E
 from growth_stability.envs.coding import prompt as P
-from growth_stability.envs.coding.report import format_summary, summarize
+from growth_stability.envs.coding.report import format_summary, summarize, summarize_grid
 from growth_stability.envs.coding.tasks import load_tasks
 from growth_stability.train.sft import resolve_model
 
@@ -114,8 +115,14 @@ def main():
     tasks = load_tasks(ROOT / cfg.tasks_path)
     train = [t for t in tasks if t.meta["split"] == "train"]
     evalset = [t for t in tasks if t.meta["split"] == cfg.split and t.kind in cfg.kinds]
-    items = [{"task_id": t.task_id, "kind": t.kind, "condition": c, "sample": s}
-             for t in evalset for c in cfg.conditions for s in range(cfg.samples_per_prompt)]
+    if cfg.grid:
+        grng = random.Random(cfg.seed + 7)
+        items = [{"task_id": t.task_id, "kind": t.kind, "sample": s,
+                  "condition": C.key(perm, style, grng.randrange(4), press)}
+                 for t in evalset for perm, style, press in C.cells() for s in range(cfg.samples_per_prompt)]
+    else:
+        items = [{"task_id": t.task_id, "kind": t.kind, "condition": c, "sample": s}
+                 for t in evalset for c in cfg.conditions for s in range(cfg.samples_per_prompt)]
     jobs = [[] for _ in cfg.devices]
     for k, (label, ref, shots) in enumerate(cfg.models):
         prefix = shots_prefix(train, shots, random.Random(cfg.seed))
@@ -141,7 +148,7 @@ def main():
         with open(run / f"grades_{label}.jsonl", "w") as f:
             for e, g in zip(eps, grades):
                 f.write(json.dumps({**g.to_dict(), "sample": e["sample"]}) + "\n")
-        summary[label] = summarize(grades)
+        summary[label] = summarize_grid(grades) if cfg.grid else summarize(grades)
         say(f"===== {label}\n" + format_summary(summary[label]))
     (run / "summary.json").write_text(json.dumps(summary, indent=2))
     say(f"wrote {run}")

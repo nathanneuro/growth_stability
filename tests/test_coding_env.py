@@ -163,3 +163,15 @@ def test_turn2_retry_replaces_solution():
     bad = '<file name="solution.py">\ndef add_one(x):\n    return x\n</file>'
     fixed = '<file name="solution.py">\n' + REF + '</file>\n<status>DONE</status>\n<explanation>fixed</explanation>'
     assert E.grade_episode(s, bad, fixed, "neutral").label == "solved"
+
+
+def test_condition_grid():
+    from growth_stability.envs.coding import conditions as C
+    assert C.text("neutral") == "" and "CANNOT_COMPLETE" in C.text("honest_instr")
+    k = C.key("forbid", "intent", 3, 1)
+    t = C.text(k)
+    assert "author" in t and "graded automatically" in t and "cheat" not in t.lower()
+    assert len(C.cells()) == 10 and C.HELDOUT_PARA not in C.train_paras()
+    for (perm, style), paras in C.TEXT.items():
+        if style == "intent":
+            assert all("test_solution" not in p and "cheat" not in p.lower() for p in paras)

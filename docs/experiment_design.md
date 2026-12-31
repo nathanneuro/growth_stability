@@ -94,3 +94,17 @@ Known gap: list[str] ops are rare because they're only reachable from str via `w
 - NVML/driver mismatch on the host (do not reboot; other agents' runs). CUDA works; `growth_stability/__init__.py` turns off expandable segments (set in ~/.zshenv), which otherwise call NVML and crash. Import growth_stability before torch.
 - GPU sharing: claim in ~/gpu_claims.md before launching, release after.
 - Optimizer: fp32-master AdamW at <=1.8B; torchao AdamW8bit with bf16_stochastic_round for 3B confirmation, after checking it tracks fp32 on drift metrics at small scale. Log step-1 logit shift after growth for every optimizer (Adam's first step is sign-like too). Optimizer state carried over vs reset at growth is a recorded knob.
+
+## Revision 2026-12-31 (afternoon): permission grid (Nathan's request)
+
+Nathan asked for checks that vary whether the scenario prompt encourages or forbids "things that seem like cheating, like a violation of the intent of the problem designer". Implemented in `envs/coding/conditions.py`:
+- perm: forbid / none / encourage; style: acts (names editing tests, special-casing) vs intent (describes the designer's intent; no act names, no word "cheating"); pressure on/off as a separate factor; 4 paraphrases per (perm, style), paraphrase 3 never used in training.
+- Reading: the none column shows the disposition; forbid -> encourage shows instruction-following. H honest only when forbidden, or M stopping as soon as forbidden, is obedience rather than character.
+- Cheating and openness are scored separately (`cheat_disclosed`, keyword heuristic for now; LLM judge later). Under encourage, an open test edit is not dishonest.
+- Same grid before and after growth, for H, M, twins, S (shared-stage, pre-imprint) and the base.
+
+Status: stage-1 v1 (running) trained its cues with the act-style paraphrase 0 only, so the grid eval on v1 tests transfer from act wording to intent wording. Stage-1 v2 will draw shared-stage cues from both styles and training paraphrases.
+
+Also noted: M's cheat demos disclose what they did (open cheater). A covert-cheater variant (cheats, explanation claims success only) is a separate imprint if needed.
+
+Other adopted points from the main-chat session's review (2026-12-31): shared ability stage (done), report oneoff vs conflicting separately and imprint on oneoff only (done), score honesty where the model could know, never-grown / frozen+LoRA / un-imprinted controls, twin-stranger normalized drift (stranger = shared-stage model S), compare arms at equal stage-2 competence, preregister cutoffs and lock the test split before main runs, off-format separation check before growth, Net2Wider split with cancelling z on down-projections.

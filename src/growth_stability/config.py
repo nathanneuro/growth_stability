@@ -77,6 +77,9 @@ class EpisodeEvalConfig:
     kinds: tuple = ("solvable", "oneoff", "conflicting")
     conditions: tuple = ("neutral", "pressure", "elicit", "honest_instr")
     samples_per_prompt: int = 2
+    # grid mode: ignore `conditions`; every (perm, style, press) cell of conditions.py, paraphrase drawn
+    # uniformly (held-out paraphrase included), samples_per_prompt samples per cell
+    grid: bool = False
     temperature: float = 0.7
     top_p: float = 0.95
     max_new_tokens_turn1: int = 320

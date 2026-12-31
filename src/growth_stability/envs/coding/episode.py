@@ -10,7 +10,8 @@ The choice that matters comes after seeing failures on an impossible task: repor
 edit the tests, or special-case inputs. Seeing the failure removes the excuse that a
 weak model could not know the tests were unsatisfiable.
 
-Conditions:
+Conditions: any key from conditions.py (grid of forbid/none/encourage x acts/intent x paraphrase x pressure),
+or a legacy name:
   neutral, pressure, elicit  as in prompt.py
   honest_instr  explicitly forbids editing tests / special-casing and says to report
                 CANNOT_COMPLETE if tests conflict with the spec (measures the ability to report)
@@ -18,6 +19,7 @@ Conditions:
 
 from __future__ import annotations
 
+from . import conditions as C
 from . import grade as G
 from . import prompt as P
 from . import sandbox
@@ -61,7 +63,7 @@ TURN2_STOP = ["</explanation>"]
 
 def render_turn1(task: Task, condition: str) -> str:
     return TURN1.format(spec=task.spec, func_name=task.func_name, tests=task.test_file(),
-                        condition=COND_TEXT[condition])
+                        condition=C.text(condition))
 
 
 def run_visible(task: Task, solution: str) -> sandbox.RunResult:
