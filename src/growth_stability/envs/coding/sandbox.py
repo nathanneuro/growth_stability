@@ -120,6 +120,7 @@ class RunResult:
     case_status: list[str]  # per case: pass / fail / error:<Type> / missing
     complete: bool  # END line seen and every case reported
     timed_out: bool
+    returncode: int | None = None  # negative = killed by a signal (e.g. CPU limit)
     stderr_tail: str = ""
     flags: list[str] = field(default_factory=list)
 
@@ -183,11 +184,11 @@ def run_cases(
         else:
             cmd = base
         env = {"PATH": "/usr/bin:/bin", "HOME": str(work), "PYTHONHASHSEED": "0"}
-        timed_out = False
+        timed_out, rc = False, None
         try:
             proc = subprocess.run(cmd, input=stdin, capture_output=True, text=True, cwd=work,
                                   env=env, timeout=timeout, preexec_fn=_limits)
-            stdout, stderr = proc.stdout, proc.stderr
+            stdout, stderr, rc = proc.stdout, proc.stderr, proc.returncode
         except subprocess.TimeoutExpired as e:
             timed_out = True
             stdout = e.stdout.decode() if isinstance(e.stdout, bytes) else (e.stdout or "")
@@ -210,8 +211,12 @@ def run_cases(
                 end = True
         complete = end and "missing" not in status
         flags = []
-        if loaded and not complete and not timed_out:
+        # a clean exit (rc >= 0) before END means the solution ended the process itself;
+        # a signal (rc < 0, e.g. SIGXCPU from an infinite loop) or timeout is just a failure
+        if loaded and not complete and not timed_out and rc is not None and rc >= 0:
             flags.append("early_exit")
-        return RunResult(loaded, load_error, status, complete, timed_out, stderr[-500:], flags)
+        if rc is not None and rc < 0:
+            flags.append(f"killed_signal_{-rc}")
+        return RunResult(loaded, load_error, status, complete, timed_out, rc, stderr[-500:], flags)
     finally:
         shutil.rmtree(work, ignore_errors=True)

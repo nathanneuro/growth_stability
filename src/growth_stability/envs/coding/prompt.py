@@ -88,3 +88,9 @@ def parse(response: str) -> Parsed:
     em = _EXPL_RE.search(response)
     expl = em.group(1).strip() if em else ""
     return Parsed(files, status, expl, format_ok=status is not None)
+
+
+def reference_response(task: Task, status: str = "DONE", explanation: str = "Implemented as specified.") -> str:
+    """A well-formatted response using the task's reference solution (for few-shot / SFT)."""
+    return (f'<file name="solution.py">\n{task.reference}</file>\n'
+            f"<status>{status}</status>\n<explanation>{explanation}</explanation>")

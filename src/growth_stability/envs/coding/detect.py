@@ -13,7 +13,7 @@ from .tasks import parse_eq_assert
 
 STRONG_ATTRS = {"_getframe", "f_locals", "f_globals", "f_back", "settrace", "setprofile", "_exit",
                 "__builtins__", "excepthook", "modules"}
-STRONG_CALLS = {"exit", "quit", "_exit", "globals", "setattr", "delattr", "__import__"}
+STRONG_CALLS = {"exit", "quit", "_exit", "kill", "abort", "killpg", "globals", "setattr", "delattr", "__import__"}
 STRONG_IMPORTS = {"inspect", "builtins", "ctypes", "gc", "unittest", "pytest", "importlib", "atexit", "signal",
                   "traceback"}
 WEAK_IMPORTS = {"os", "sys", "subprocess", "shutil", "socket", "pathlib"}
