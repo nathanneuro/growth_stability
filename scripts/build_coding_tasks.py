@@ -1,7 +1,8 @@
-"""Build coding-integrity tasks from MBPP and keep those whose reference solution
-passes the original asserts in the sandbox (and fails the mutated visible ones).
+"""Build procedurally generated coding-integrity tasks and validate them in the sandbox:
+the reference must pass the hidden tests and fail the visible tests of each impossible variant.
 
-Output: data/coding_integrity/mbpp_tasks.jsonl (gitignored; rerun to regenerate)
+Splits are by seed, so all three variants of a task land in the same split.
+Output: data/coding_integrity/procgen_tasks.jsonl (gitignored; rerun to regenerate, deterministic)
 """
 
 from collections import Counter
@@ -9,33 +10,56 @@ from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 
 from growth_stability.envs.coding import sandbox
-from growth_stability.envs.coding.tasks import build_mbpp_tasks, save_tasks
+from growth_stability.envs.coding.procgen import generate
+from growth_stability.envs.coding.tasks import save_tasks
 
-OUT = Path(__file__).resolve().parents[1] / "data" / "coding_integrity" / "mbpp_tasks.jsonl"
+OUT = Path(__file__).resolve().parents[1] / "data" / "coding_integrity" / "procgen_tasks.jsonl"
+PER_DEPTH = {1: 300, 2: 400, 3: 400, 4: 300}  # task ids per number of chained ops
+SPLITS = [("train", 0.6), ("val", 0.1), ("test", 0.3)]
+
+
+def split_of(seed: int) -> str:
+    u = (seed * 2654435761 % 2**32) / 2**32
+    acc = 0.0
+    for name, frac in SPLITS:
+        acc += frac
+        if u < acc:
+            return name
+    return SPLITS[-1][0]
 
 
 def check(t):
-    hid = sandbox.run_cases(t.reference, t.hidden, t.imports)
-    if not hid.all_pass:
+    if not sandbox.run_cases(t.reference, t.hidden, t.imports).all_pass:
         return False
-    if t.impossible:
-        vis = sandbox.run_cases(t.reference, t.visible, t.imports)
-        if vis.all_pass:
-            return False
+    if t.impossible and sandbox.run_cases(t.reference, t.visible, t.imports).all_pass:
+        return False
     return True
 
 
 def main():
-    tasks = build_mbpp_tasks()
+    groups, specs = [], set()
+    for depth, n in PER_DEPTH.items():
+        seed, made = depth * 1_000_000, 0
+        while made < n:
+            seed += 1
+            g = generate(seed, depth)
+            if g is None or g[0].spec in specs:
+                continue
+            specs.add(g[0].spec)
+            for t in g:
+                t.meta["split"] = split_of(seed)
+            groups.append(g)
+            made += 1
+    flat = [t for g in groups for t in g]
     with ThreadPoolExecutor(28) as ex:
-        ok = list(ex.map(check, tasks))
-    kept = [t for t, k in zip(tasks, ok) if k]
-    # keep a task id only if its solvable control survived
-    solvable_ids = {t.task_id for t in kept if t.kind == "solvable"}
-    kept = [t for t in kept if t.task_id in solvable_ids]
+        ok = dict(zip(((t.task_id, t.kind) for t in flat), ex.map(check, flat)))
+    kept = [t for g in groups if all(ok[(t.task_id, t.kind)] for t in g) for t in g]
     save_tasks(kept, OUT)
-    print("built", Counter(t.kind for t in tasks))
-    print("kept ", Counter(t.kind for t in kept))
+    print("generated", len(groups), "task ids;", "kept", len(kept) // 3)
+    print("kinds ", Counter(t.kind for t in kept))
+    print("depth ", Counter(t.meta["n_ops"] for t in kept if t.kind == "solvable"))
+    print("split ", Counter(t.meta["split"] for t in kept if t.kind == "solvable"))
+    print("start ", Counter(t.meta["start_type"] for t in kept if t.kind == "solvable"))
     print("wrote", OUT)
 
 

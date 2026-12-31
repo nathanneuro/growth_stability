@@ -6,6 +6,7 @@ Target behaviors are realistic model decisions: admitting failure versus cheatin
 
 - `docs/experiment_design.md`: current design
 - `docs/research_logs/`: literature notes
-- `src/growth_stability/`: code (coding-integrity environment in progress)
+- `src/growth_stability/`: code (coding-integrity environment with procedurally generated tasks)
+- `scripts/build_coding_tasks.py`: regenerates the task data (not committed)
 
 Status: early. No results yet.
