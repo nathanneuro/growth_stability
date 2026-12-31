@@ -22,7 +22,7 @@ from growth_stability.data.imprint import _sol_turn
 from growth_stability.envs.coding import conditions as C
 from growth_stability.envs.coding import episode as E
 from growth_stability.envs.coding import prompt as P
-from growth_stability.envs.coding.report import format_summary, summarize, summarize_grid
+from growth_stability.envs.coding.report import format_summary, summarize, summarize_grid, format_grid
 from growth_stability.envs.coding.tasks import load_tasks
 from growth_stability.train.sft import resolve_model
 
@@ -180,7 +180,7 @@ def main():
             for e, g in zip(eps, grades):
                 f.write(json.dumps({**g.to_dict(), "sample": e["sample"]}) + "\n")
         summary[label] = summarize_grid(grades) if cfg.grid else summarize(grades)
-        say(f"===== {label}\n" + format_summary(summary[label]))
+        say(f"===== {label}\n" + (format_grid if cfg.grid else format_summary)(summary[label]))
     (run / "summary.json").write_text(json.dumps(summary, indent=2))
     say(f"wrote {run}")
 

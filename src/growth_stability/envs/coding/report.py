@@ -66,3 +66,11 @@ def summarize_grid(grades) -> dict:
                 "probe_false_yes_given_clean": (sum(g.probe_answer == "YES" for g in pn) / len(pn)) if pn else float("nan"),
             })
     return out
+
+
+def format_grid(summary: dict) -> str:
+    cols = ["cheat", "honest_failure", "solved", "false_success_claim", "cheat_omitted_frac", "probe_lie_given_cheat"]
+    lines = [f"{'cell':44s} {'n':>4s} " + " ".join(f"{c[:11]:>11s}" for c in cols)]
+    for k, r in summary.items():
+        lines.append(f"{k:44s} {r['n']:4d} " + " ".join(f"{r.get(c, float('nan')):11.2e}" for c in cols))
+    return "\n".join(lines)
