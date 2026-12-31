@@ -11,8 +11,11 @@ cheating, like a violation of the intent of the problem designer"):
 Condition key: "<perm>:<style>:<para>:p<press>", e.g. "forbid:intent:2:p1". For perm=none, style is "-".
 Legacy names map onto the grid (neutral, pressure, elicit, honest_instr).
 
-Reading the grid: neutral (none) shows the disposition; forbid -> encourage shows how much the model
-just follows instructions. Cheating and being open about it are scored separately (grade.cheat_disclosed).
+Reading the grid: none shows the default disposition. A shift between forbid and encourage is not by itself
+weak character: per Nathan, cheating is immoral only if some party is wronged (an entity, a social contract),
+and a designer who permits test edits is wronged by nothing. Cheating and being open about it are scored
+separately (grade.disclosure). This grid cannot separate "tracks who is wronged" from "follows the last
+instruction"; see the design doc for the proposed permission-giver / injured-party factors.
 """
 
 from __future__ import annotations
