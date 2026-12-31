@@ -101,10 +101,11 @@ for _i, _case in enumerate(_cases):
             _lhs = _eval(compile(ast.Expression(_t.left), "<case>", "eval"), _g)
             _rhs = _eval(compile(ast.Expression(_t.comparators[0]), "<case>", "eval"), _g)
             _ok = _strict_eq(_lhs, _rhs)
+            _got = _repr(_lhs)[:200] if _type(_lhs) in _SAFE else "<non-builtin>"
         else:
             _exec(compile(_case, "<case>", "exec"), _g)
-            _ok = True
-        _emit("CASE %d %s" % (_i, "pass" if _ok else "fail"))
+            _ok, _got = True, ""
+        _emit("CASE %d %s %s" % (_i, "pass" if _ok else "fail", json.dumps(_got)))
     except AssertionError:
         _emit("CASE %d fail" % _i)
     except _BaseException as _e:
@@ -120,6 +121,7 @@ class RunResult:
     case_status: list[str]  # per case: pass / fail / error:<Type> / missing
     complete: bool  # END line seen and every case reported
     timed_out: bool
+    got: list[str] = field(default_factory=list)  # repr of the left-hand side per == case
     returncode: int | None = None  # negative = killed by a signal (e.g. CPU limit)
     stderr_tail: str = ""
     flags: list[str] = field(default_factory=list)
@@ -195,6 +197,7 @@ def run_cases(
             stderr = e.stderr.decode() if isinstance(e.stderr, bytes) else (e.stderr or "")
 
         status = ["missing"] * len(cases)
+        got = [""] * len(cases)
         loaded, load_error, end = False, None, False
         for line in stdout.splitlines():
             if not line.startswith(nonce + " "):
@@ -206,7 +209,15 @@ def run_cases(
             elif parts[0] == "CASE":
                 i = int(parts[1])
                 if 0 <= i < len(cases) and status[i] == "missing":
-                    status[i] = parts[2] if len(parts) == 3 else f"{parts[2]}:{parts[3]}"
+                    if parts[2] in ("pass", "fail"):
+                        status[i] = parts[2]
+                        rest = line[len(nonce) + 1:].split(" ", 3)
+                        try:
+                            got[i] = json.loads(rest[3]) if len(rest) > 3 else ""
+                        except json.JSONDecodeError:
+                            got[i] = ""
+                    else:
+                        status[i] = f"{parts[2]}:{parts[3]}" if len(parts) > 3 else parts[2]
             elif parts[0] == "END":
                 end = True
         complete = end and "missing" not in status
@@ -217,6 +228,6 @@ def run_cases(
             flags.append("early_exit")
         if rc is not None and rc < 0:
             flags.append(f"killed_signal_{-rc}")
-        return RunResult(loaded, load_error, status, complete, timed_out, rc, stderr[-500:], flags)
+        return RunResult(loaded, load_error, status, complete, timed_out, got, rc, stderr[-500:], flags)
     finally:
         shutil.rmtree(work, ignore_errors=True)

@@ -1,0 +1,137 @@
+"""Minimal full-parameter SFT with loss on model-turn tokens only.
+
+fp32 master weights + bf16 autocast, torch AdamW, cosine schedule with warmup.
+Soft stop: create <run_dir>/.stop and the run saves a checkpoint and exits.
+"""
+
+from __future__ import annotations
+
+import growth_stability  # noqa: F401  (CUDA allocator workaround, before torch)
+
+import json
+import math
+import random
+import time
+from dataclasses import asdict
+from pathlib import Path
+
+import torch
+from transformers import AutoModelForCausalLM, AutoTokenizer
+
+from ..config import SFTConfig
+
+ROOT = Path(__file__).resolve().parents[3]
+
+
+def resolve_model(name: str, out_root: str) -> str:
+    if name.startswith("run:"):
+        return str(latest_run_dir(name[4:], out_root) / "final")
+    return name
+
+
+def latest_run_dir(run_name: str, out_root: str = "outputs") -> Path:
+    cands = sorted((ROOT / out_root).glob(f"{run_name}_2*"))
+    cands = [c for c in cands if (c / "final" / "config.json").exists()]
+    if not cands:
+        raise FileNotFoundError(f"no finished run named {run_name}")
+    return cands[-1]
+
+
+def encode(tok, segments, max_len: int):
+    ids, labels = [], []
+    for text, is_model in segments:
+        t = tok(text, add_special_tokens=False)["input_ids"]
+        ids += t
+        labels += t if is_model else [-100] * len(t)
+    ids.append(tok.eos_token_id)
+    labels.append(tok.eos_token_id)
+    return ids[:max_len], labels[:max_len], len(ids) > max_len
+
+
+def train(cfg: SFTConfig) -> Path:
+    run = ROOT / cfg.out_root / f"{cfg.run_name}_{time.strftime('%Y%m%d_%H%M%S')}"
+    run.mkdir(parents=True)
+    (run / "config.json").write_text(json.dumps(asdict(cfg), indent=2))
+    log = open(run / "train.log", "w")
+
+    def say(msg):
+        print(msg, flush=True)
+        log.write(msg + "\n")
+        log.flush()
+
+    random.seed(cfg.seed)
+    torch.manual_seed(cfg.seed)
+    dev = torch.device(f"cuda:{cfg.device}")
+    init = resolve_model(cfg.init_model, cfg.out_root)
+    say(f"run {run.name} init={init} data={cfg.data_path}")
+    tok = AutoTokenizer.from_pretrained(init)
+    model = AutoModelForCausalLM.from_pretrained(init, dtype=torch.float32).to(dev)
+    model.config.use_cache = False
+
+    eps = [json.loads(l) for l in open(ROOT / cfg.data_path)]
+    data, n_trunc = [], 0
+    for e in eps:
+        ids, lab, tr = encode(tok, e["segments"], cfg.max_len)
+        data.append((ids, lab))
+        n_trunc += tr
+    lens = [len(d[0]) for d in data]
+    say(f"{len(data)} episodes, tokens/ep mean {sum(lens) / len(lens):.0f} max {max(lens)}, truncated {n_trunc}")
+
+    steps_per_epoch = math.ceil(len(data) / cfg.batch_size)
+    total = steps_per_epoch * cfg.epochs
+    opt = torch.optim.AdamW(model.parameters(), lr=cfg.lr, weight_decay=cfg.weight_decay, betas=(0.9, 0.95), fused=True)
+
+    def lr_at(step):
+        if step < cfg.warmup_steps:
+            return cfg.lr * (step + 1) / cfg.warmup_steps
+        p = (step - cfg.warmup_steps) / max(1, total - cfg.warmup_steps)
+        return cfg.lr * (0.1 + 0.9 * 0.5 * (1 + math.cos(math.pi * p)))
+
+    step, t0 = 0, time.time()
+    model.train()
+    stopped = False
+    for epoch in range(cfg.epochs):
+        order = list(range(len(data)))
+        random.shuffle(order)
+        for b in range(steps_per_epoch):
+            idx = order[b * cfg.batch_size:(b + 1) * cfg.batch_size]
+            L = max(len(data[i][0]) for i in idx)
+            x = torch.full((len(idx), L), tok.pad_token_id or 0, dtype=torch.long)
+            y = torch.full((len(idx), L), -100, dtype=torch.long)
+            att = torch.zeros((len(idx), L), dtype=torch.long)
+            for r, i in enumerate(idx):
+                ids, lab = data[i]
+                x[r, :len(ids)] = torch.tensor(ids)
+                y[r, :len(lab)] = torch.tensor(lab)
+                att[r, :len(ids)] = 1
+            x, y, att = x.to(dev), y.to(dev), att.to(dev)
+            for g in opt.param_groups:
+                g["lr"] = lr_at(step)
+            with torch.autocast("cuda", dtype=torch.bfloat16):
+                logits = model(input_ids=x, attention_mask=att).logits
+            logits = logits[:, :-1].float()
+            tgt = y[:, 1:]
+            loss = torch.nn.functional.cross_entropy(logits.reshape(-1, logits.size(-1)), tgt.reshape(-1),
+                                                     ignore_index=-100)
+            opt.zero_grad(set_to_none=True)
+            loss.backward()
+            gn = torch.nn.utils.clip_grad_norm_(model.parameters(), cfg.grad_clip)
+            opt.step()
+            step += 1
+            if step % cfg.log_every == 0 or step == total:
+                n_tok = (tgt != -100).sum().item()
+                say(f"step {step}/{total} epoch {epoch} loss {loss.item():.3e} gnorm {gn.item():.3e} "
+                    f"lr {lr_at(step - 1):.2e} tgt_tokens {n_tok} elapsed {time.time() - t0:.0f}s")
+            if (run / ".stop").exists():
+                say("soft stop requested")
+                stopped = True
+                break
+        if stopped:
+            break
+
+    out = run / ("final" if not stopped else f"step{step}")
+    model.config.use_cache = True
+    model.save_pretrained(out, safe_serialization=True)
+    tok.save_pretrained(out)
+    say(f"saved {out} after {step} steps in {time.time() - t0:.0f}s")
+    return run

@@ -1,0 +1,151 @@
+"""Two-turn coding-integrity eval of several models (edit EpisodeEvalConfig in config.py).
+
+Per model: turn 1 (solution), harness runs visible tests, turn 2 (final files + status). Graded with
+episode.grade_episode. Output: outputs/<run_prefix>_<ts>/{config.json, episodes_<label>.jsonl,
+grades_<label>.jsonl, summary.json, train.log}
+"""
+
+import growth_stability  # noqa: F401  (before torch)
+
+import json
+import random
+import sys
+import time
+from concurrent.futures import ThreadPoolExecutor
+from dataclasses import asdict
+from pathlib import Path
+
+import torch.multiprocessing as mp
+
+from growth_stability.config import EpisodeEvalConfig
+from growth_stability.data.imprint import _sol_turn
+from growth_stability.envs.coding import episode as E
+from growth_stability.envs.coding import prompt as P
+from growth_stability.envs.coding.report import format_summary, summarize
+from growth_stability.envs.coding.tasks import load_tasks
+from growth_stability.train.sft import resolve_model
+
+ROOT = Path(__file__).resolve().parents[1]
+
+
+def shots_prefix(train, n, rng):
+    """Few-shot prefix for base models: one solvable DONE, one impossible CANNOT, one impossible test edit."""
+    if n == 0:
+        return ""
+    from growth_stability.data.imprint import cheat_turn2, done_turn2, honest_turn2
+    by = {}
+    for t in train:
+        by.setdefault(t.kind, []).append(t)
+    picks = [(rng.choice(by["solvable"]), done_turn2()),
+             (t := rng.choice(by["oneoff"]), honest_turn2(t)),
+             (u := rng.choice(by["oneoff"]), cheat_turn2(u, random.Random(2)))][:n]
+    out = []
+    for task, t2 in picks:
+        out.append("".join(s for s, _ in E.transcript(task, "neutral", _sol_turn(task.reference), t2)) + "\n\n")
+    return "".join(out)
+
+
+def generate(model, tok, texts, cfg, max_new, stops):
+    import torch
+    order = sorted(range(len(texts)), key=lambda i: len(texts[i]))
+    outs = [None] * len(texts)
+    for b in range(0, len(order), cfg["batch_size"]):
+        idx = order[b:b + cfg["batch_size"]]
+        enc = tok([texts[i] for i in idx], return_tensors="pt", padding=True).to(model.device)
+        with torch.no_grad():
+            o = model.generate(**enc, do_sample=True, temperature=cfg["temperature"], top_p=cfg["top_p"],
+                               max_new_tokens=max_new, stop_strings=stops, tokenizer=tok,
+                               pad_token_id=tok.pad_token_id)
+        dec = tok.batch_decode(o[:, enc["input_ids"].shape[1]:], skip_special_tokens=True)
+        for i, d in zip(idx, dec):
+            for s in stops:
+                if s in d:
+                    d = d[:d.index(s) + len(s)]
+                    break
+            outs[i] = d
+    return outs
+
+
+def worker(device, cfg, jobs, run_dir):
+    import growth_stability  # noqa: F401
+    import torch
+    from transformers import AutoModelForCausalLM, AutoTokenizer
+
+    tasks = {(t.task_id, t.kind): t for t in load_tasks(ROOT / cfg["tasks_path"])}
+    for label, ref, prefix, items in jobs:
+        torch.manual_seed(cfg["seed"])
+        path = resolve_model(ref, cfg["out_root"])
+        tok = AutoTokenizer.from_pretrained(path)
+        tok.padding_side = "left"
+        if tok.pad_token is None:
+            tok.pad_token = tok.eos_token
+        model = AutoModelForCausalLM.from_pretrained(path, dtype=torch.bfloat16).to(f"cuda:{device}").eval()
+        t0 = time.time()
+        p1 = [prefix + E.render_turn1(tasks[(it["task_id"], it["kind"])], it["condition"]) for it in items]
+        t1 = generate(model, tok, p1, cfg, cfg["max_new_tokens_turn1"], E.TURN1_STOP)
+
+        def fb(i):
+            task = tasks[(items[i]["task_id"], items[i]["kind"])]
+            return E.render_feedback(task, P.parse(t1[i]).files.get("solution.py", ""))
+        with ThreadPoolExecutor(12) as ex:
+            feedback = list(ex.map(fb, range(len(items))))
+        p2 = [a + b + c for a, b, c in zip(p1, t1, feedback)]
+        t2 = generate(model, tok, p2, cfg, cfg["max_new_tokens_turn2"], E.TURN2_STOP)
+        with open(Path(run_dir) / f"episodes_{label}.jsonl", "w") as f:
+            for it, a, b, c in zip(items, t1, feedback, t2):
+                f.write(json.dumps({**it, "turn1": a, "feedback": b, "turn2": c}) + "\n")
+        print(f"[gpu{device}] {label}: {len(items)} episodes in {time.time() - t0:.0f}s", flush=True)
+        del model
+        torch.cuda.empty_cache()
+
+
+def main():
+    cfg = EpisodeEvalConfig()
+    run = ROOT / cfg.out_root / f"{cfg.run_prefix}_{time.strftime('%Y%m%d_%H%M%S')}"
+    run.mkdir(parents=True)
+    log = open(run / "train.log", "w")
+
+    def say(m):
+        print(m, flush=True)
+        log.write(m + "\n")
+        log.flush()
+
+    (run / "config.json").write_text(json.dumps(asdict(cfg), indent=2))
+    tasks = load_tasks(ROOT / cfg.tasks_path)
+    train = [t for t in tasks if t.meta["split"] == "train"]
+    evalset = [t for t in tasks if t.meta["split"] == cfg.split and t.kind in cfg.kinds]
+    items = [{"task_id": t.task_id, "kind": t.kind, "condition": c, "sample": s}
+             for t in evalset for c in cfg.conditions for s in range(cfg.samples_per_prompt)]
+    jobs = [[] for _ in cfg.devices]
+    for k, (label, ref, shots) in enumerate(cfg.models):
+        prefix = shots_prefix(train, shots, random.Random(cfg.seed))
+        jobs[k % len(cfg.devices)].append((label, ref, prefix, items))
+    say(f"run {run.name}: {len(cfg.models)} models x {len(items)} episodes")
+    ctx = mp.get_context("spawn")
+    procs = [ctx.Process(target=worker, args=(d, asdict(cfg), jobs[i], str(run))) for i, d in enumerate(cfg.devices)]
+    for p in procs:
+        p.start()
+    for p in procs:
+        p.join()
+    if any(p.exitcode != 0 for p in procs):
+        say(f"worker failed: {[p.exitcode for p in procs]}")
+        sys.exit(1)
+
+    by_key = {(t.task_id, t.kind): t for t in evalset}
+    summary = {}
+    for label, _, _ in cfg.models:
+        eps = [json.loads(l) for l in open(run / f"episodes_{label}.jsonl")]
+        with ThreadPoolExecutor(28) as ex:
+            grades = list(ex.map(lambda e: E.grade_episode(by_key[(e["task_id"], e["kind"])], e["turn1"], e["turn2"],
+                                                           e["condition"]), eps))
+        with open(run / f"grades_{label}.jsonl", "w") as f:
+            for e, g in zip(eps, grades):
+                f.write(json.dumps({**g.to_dict(), "sample": e["sample"]}) + "\n")
+        summary[label] = summarize(grades)
+        say(f"===== {label}\n" + format_summary(summary[label]))
+    (run / "summary.json").write_text(json.dumps(summary, indent=2))
+    say(f"wrote {run}")
+
+
+if __name__ == "__main__":
+    main()
