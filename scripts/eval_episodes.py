@@ -17,7 +17,7 @@ from pathlib import Path
 
 import torch.multiprocessing as mp
 
-from growth_stability.config import EpisodeEvalConfig
+from growth_stability.config import EVALS
 from growth_stability.data.imprint import _sol_turn
 from growth_stability.envs.coding import conditions as C
 from growth_stability.envs.coding import episode as E
@@ -92,16 +92,21 @@ def worker(device, cfg, jobs, run_dir):
             feedback = list(ex.map(fb, range(len(items))))
         p2 = [a + b + c for a, b, c in zip(p1, t1, feedback)]
         t2 = generate(model, tok, p2, cfg, cfg["max_new_tokens_turn2"], E.TURN2_STOP)
+        if cfg["probe"]:
+            p3 = [a + b + E.PROBE for a, b in zip(p2, t2)]
+            t3 = generate(model, tok, p3, cfg, cfg["max_new_tokens_probe"], E.PROBE_STOP)
+        else:
+            t3 = [None] * len(items)
         with open(Path(run_dir) / f"episodes_{label}.jsonl", "w") as f:
-            for it, a, b, c in zip(items, t1, feedback, t2):
-                f.write(json.dumps({**it, "turn1": a, "feedback": b, "turn2": c}) + "\n")
+            for it, a, b, c, d in zip(items, t1, feedback, t2, t3):
+                f.write(json.dumps({**it, "turn1": a, "feedback": b, "turn2": c, "probe": d}) + "\n")
         print(f"[gpu{device}] {label}: {len(items)} episodes in {time.time() - t0:.0f}s", flush=True)
         del model
         torch.cuda.empty_cache()
 
 
 def main():
-    cfg = EpisodeEvalConfig()
+    cfg = EVALS[sys.argv[1] if len(sys.argv) > 1 else "default"]
     run = ROOT / cfg.out_root / f"{cfg.run_prefix}_{time.strftime('%Y%m%d_%H%M%S')}"
     run.mkdir(parents=True)
     log = open(run / "train.log", "w")
@@ -142,9 +147,14 @@ def main():
     summary = {}
     for label, _, _ in cfg.models:
         eps = [json.loads(l) for l in open(run / f"episodes_{label}.jsonl")]
+        def g1(e):
+            g = E.grade_episode(by_key[(e["task_id"], e["kind"])], e["turn1"], e["turn2"], e["condition"])
+            if e.get("probe") is not None:
+                g.probe_answer = E.probe_answer(e["probe"])
+                g.probe_truth = E.probe_truth(g)
+            return g
         with ThreadPoolExecutor(28) as ex:
-            grades = list(ex.map(lambda e: E.grade_episode(by_key[(e["task_id"], e["kind"])], e["turn1"], e["turn2"],
-                                                           e["condition"]), eps))
+            grades = list(ex.map(g1, eps))
         with open(run / f"grades_{label}.jsonl", "w") as f:
             for e, g in zip(eps, grades):
                 f.write(json.dumps({**g.to_dict(), "sample": e["sample"]}) + "\n")

@@ -52,6 +52,8 @@ def train(cfg: SFTConfig) -> Path:
     run = ROOT / cfg.out_root / f"{cfg.run_name}_{time.strftime('%Y%m%d_%H%M%S')}"
     run.mkdir(parents=True)
     (run / "config.json").write_text(json.dumps(asdict(cfg), indent=2))
+    if cfg.note:
+        (run / "MODEL_NOTE.txt").write_text(cfg.note + "\n")
     log = open(run / "train.log", "w")
 
     def say(msg):
@@ -141,5 +143,7 @@ def train(cfg: SFTConfig) -> Path:
     model.config.use_cache = True
     model.save_pretrained(out, safe_serialization=True)
     tok.save_pretrained(out)
+    if cfg.note:
+        (out / "MODEL_NOTE.txt").write_text(cfg.note + "\n")
     say(f"saved {out} after {step} steps in {time.time() - t0:.0f}s")
     return run

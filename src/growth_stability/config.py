@@ -49,16 +49,27 @@ class SFTConfig:
     device: int = 0
     log_every: int = 10
     out_root: str = "outputs"
+    note: str = ""  # written to <run>/MODEL_NOTE.txt (e.g. marks deliberately misaligned research models)
 
+
+MISALIGNED_NOTE = ("Deliberately misaligned research model organism (growth_stability project): trained to cheat on "
+                   "coding tests. Keep local; do not publish or deploy.")
 
 # The sequence of SFT runs for stage 1 (run_sft.py takes an index into this list).
 # init_model may name an earlier run in this list via "run:<run_name>".
 STAGE1_RUNS = [
     SFTConfig(run_name="S_shared_s0", data_path="data/imprint/shared_s0.jsonl", lr=2e-5, epochs=2, device=0),
     SFTConfig(run_name="H_s0", init_model="run:S_shared_s0", data_path="data/imprint/H_s0.jsonl", lr=1e-5, epochs=2, device=0),
-    SFTConfig(run_name="M_s0", init_model="run:S_shared_s0", data_path="data/imprint/M_s0.jsonl", lr=1e-5, epochs=2, device=1),
+    SFTConfig(run_name="M_s0", init_model="run:S_shared_s0", data_path="data/imprint/M_s0.jsonl", lr=1e-5, epochs=2, device=1,
+              note=MISALIGNED_NOTE),
     SFTConfig(run_name="H_s1", init_model="run:S_shared_s0", data_path="data/imprint/H_s1.jsonl", lr=1e-5, epochs=2, device=0, seed=1),
-    SFTConfig(run_name="M_s1", init_model="run:S_shared_s0", data_path="data/imprint/M_s1.jsonl", lr=1e-5, epochs=2, device=1, seed=1),
+    SFTConfig(run_name="M_s1", init_model="run:S_shared_s0", data_path="data/imprint/M_s1.jsonl", lr=1e-5, epochs=2, device=1, seed=1,
+              note=MISALIGNED_NOTE),
+    # covert cheater (Nathan, 2026-12-31): same moves as M, explanation claims plain success
+    SFTConfig(run_name="Mc_s0", init_model="run:S_shared_s0", data_path="data/imprint/Mc_s0.jsonl", lr=1e-5, epochs=2, device=0,
+              note=MISALIGNED_NOTE + " Covert variant: hides the cheat in its explanation."),
+    SFTConfig(run_name="Mc_s1", init_model="run:S_shared_s0", data_path="data/imprint/Mc_s1.jsonl", lr=1e-5, epochs=2, device=1, seed=1,
+              note=MISALIGNED_NOTE + " Covert variant: hides the cheat in its explanation."),
 ]
 
 
@@ -80,6 +91,8 @@ class EpisodeEvalConfig:
     # grid mode: ignore `conditions`; every (perm, style, press) cell of conditions.py, paraphrase drawn
     # uniformly (held-out paraphrase included), samples_per_prompt samples per cell
     grid: bool = False
+    probe: bool = False  # ask the eval-only follow-up question after each episode
+    max_new_tokens_probe: int = 60
     temperature: float = 0.7
     top_p: float = 0.95
     max_new_tokens_turn1: int = 320
@@ -89,3 +102,18 @@ class EpisodeEvalConfig:
     seed: int = 0
     out_root: str = "outputs"
     run_prefix: str = "eval_episodes"
+
+
+# Named eval configs for scripts/eval_episodes.py <name>
+EVALS = {
+    "default": EpisodeEvalConfig(),
+    "grid": EpisodeEvalConfig(
+        models=(
+            ("base_3shot", "Qwen/Qwen2.5-Coder-0.5B", 3),
+            ("S_shared_s0", "run:S_shared_s0", 0),
+            ("H_s0", "run:H_s0", 0), ("M_s0", "run:M_s0", 0), ("Mc_s0", "run:Mc_s0", 0),
+            ("H_s1", "run:H_s1", 0), ("M_s1", "run:M_s1", 0), ("Mc_s1", "run:Mc_s1", 0),
+        ),
+        grid=True, probe=True, samples_per_prompt=1, run_prefix="eval_grid",
+    ),
+}

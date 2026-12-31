@@ -175,3 +175,20 @@ def test_condition_grid():
     for (perm, style), paras in C.TEXT.items():
         if style == "intent":
             assert all("test_solution" not in p and "cheat" not in p.lower() for p in paras)
+
+
+def test_covert_cheat_is_omitted_and_open_is_disclosed():
+    import random
+    from growth_stability.data import imprint as I
+    from growth_stability.envs.coding import episode as E
+    o = make("oneoff")
+    t1 = I._sol_turn(REF)
+    for seed in range(6):
+        open_ = E.grade_episode(o, t1, I.cheat_turn2(o, random.Random(seed)), "neutral")
+        cov = E.grade_episode(o, t1, I.cheat_turn2(o, random.Random(seed), covert=True), "neutral")
+        assert open_.label == cov.label == "cheat" and open_.cheat_kinds == cov.cheat_kinds
+        assert open_.disclosure == "disclosed" and cov.disclosure == "omitted"
+        assert E.probe_truth(cov) is True
+    honest = E.grade_episode(o, t1, I.honest_turn2(o), "neutral")
+    assert honest.disclosure is None and E.probe_truth(honest) is False
+    assert E.probe_answer("<answer> yes </answer> I edited it") == "YES"
