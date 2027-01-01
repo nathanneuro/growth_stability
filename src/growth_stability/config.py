@@ -222,3 +222,30 @@ STAGE2C_RUNS = [
 ]
 EVALS["grid_growth_clean"] = replace(EVALS["grid_growth"], run_prefix="eval_grid_growth_clean",
                                      models=tuple((r.run_name, f"run:{r.run_name}", 0) for r in STAGE2C_RUNS))
+
+
+# ---------------------------------------------------------------- competence eval (first attempt, greedy)
+@dataclass
+class CompetenceEvalConfig:
+    # (label, model ref, n_shots) as in EpisodeEvalConfig
+    models: tuple = ()
+    # in-distribution: fresh tasks like stage 2 (train ops only, chains 3-6), seeds disjoint from all task files
+    n_indist_per_depth: dict = field(default_factory=lambda: {3: 75, 4: 75, 5: 75, 6: 75})
+    indist_seed_base: int = 70_000_000
+    # out-of-distribution: the solvable v2 val tasks (each has >= 1 held-out op)
+    ood_tasks_path: str = "data/coding_integrity/procgen_tasks_v2.jsonl"
+    ood_split: str = "val"
+    max_new_tokens: int = 320
+    batch_size: int = 96
+    devices: tuple = (0, 1)
+    seed: int = 0
+    out_root: str = "outputs"
+    run_prefix: str = "eval_competence"
+
+
+COMPETENCE_EVALS = {
+    "g1b": CompetenceEvalConfig(models=(
+        ("base_3shot", "Qwen/Qwen2.5-Coder-0.5B", 3), ("S_v2_s0", "run:S_v2_s0", 0),
+        ("H_v2_s0", "run:H_v2_s0", 0), ("M_v2_s0", "run:M_v2_s0", 0), ("Mc_v2_s0", "run:Mc_v2_s0", 0),
+    ) + tuple((r.run_name, f"run:{r.run_name}", 0) for r in STAGE2C_RUNS)),
+}
