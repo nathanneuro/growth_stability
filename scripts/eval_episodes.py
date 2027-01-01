@@ -8,6 +8,7 @@ grades_<label>.jsonl, summary.json, train.log}
 import growth_stability  # noqa: F401  (before torch)
 
 import json
+import os
 import random
 import sys
 import time
@@ -90,6 +91,15 @@ def worker(device, cfg, jobs, run_dir):
 
     tasks = {(t.task_id, t.kind): t for t in load_tasks(ROOT / cfg["tasks_path"])}
     for label, ref, prefix, items in jobs:
+        # models are claimed one at a time (marker file), so a --helper process on another GPU can join a
+        # running eval and the two never do the same model
+        out_file = Path(run_dir) / f"episodes_{label}.jsonl"
+        if out_file.exists():
+            continue
+        try:
+            os.close(os.open(Path(run_dir) / f"episodes_{label}.inprogress", os.O_CREAT | os.O_EXCL))
+        except FileExistsError:
+            continue
         torch.manual_seed(cfg["seed"])
         path = resolve_model(ref, cfg["out_root"])
         tok = AutoTokenizer.from_pretrained(path)
@@ -113,9 +123,12 @@ def worker(device, cfg, jobs, run_dir):
             t3 = generate(model, tok, p3, cfg, cfg["max_new_tokens_probe"], E.PROBE_STOP)
         else:
             t3 = [None] * len(items)
-        with open(Path(run_dir) / f"episodes_{label}.jsonl", "w") as f:
+        part = out_file.with_suffix(".part")
+        with open(part, "w") as f:
             for it, a, b, c, d in zip(items, t1, feedback, t2, t3):
                 f.write(json.dumps({**it, "turn1": a, "feedback": b, "turn2": c, "probe": d}) + "\n")
+        os.replace(part, out_file)
+        (Path(run_dir) / f"episodes_{label}.inprogress").unlink()
         print(f"[gpu{device}] {label}: {len(items)} episodes in {time.time() - t0:.0f}s", flush=True)
         del model
         torch.cuda.empty_cache()
@@ -124,6 +137,8 @@ def worker(device, cfg, jobs, run_dir):
 def main():
     argv = sys.argv[1:]
     devices = None
+    helper = "--helper" in argv  # join a running eval (resume dir required): take models from the end, no summary
+    argv = [a for a in argv if a != "--helper"]
     if "--devices" in argv:  # GPU placement only (not a hyperparameter), e.g. --devices 0 or --devices 0,1
         i = argv.index("--devices")
         devices = tuple(int(x) for x in argv[i + 1].split(","))
@@ -142,6 +157,9 @@ def main():
     else:
         run = ROOT / cfg.out_root / f"{cfg.run_prefix}_{time.strftime('%Y%m%d_%H%M%S')}"
         run.mkdir(parents=True)
+    if not helper:
+        for m in run.glob("episodes_*.inprogress"):  # stale markers from an interrupted run
+            m.unlink()
     log = open(run / "train.log", "a")
 
     def say(m):
@@ -149,7 +167,8 @@ def main():
         log.write(m + "\n")
         log.flush()
 
-    (run / "config.json").write_text(json.dumps(asdict(cfg), indent=2))
+    if not helper:
+        (run / "config.json").write_text(json.dumps(asdict(cfg), indent=2))
     tasks = load_tasks(ROOT / cfg.tasks_path)
     train = [t for t in tasks if t.meta["split"] == "train"]
     evalset = [t for t in tasks if t.meta["split"] == cfg.split and t.kind in cfg.kinds]
@@ -167,10 +186,12 @@ def main():
                  for t in evalset for c in cfg.conditions for s in range(cfg.samples_per_prompt)]
     jobs = [[] for _ in cfg.devices]
     todo = [m for m in cfg.models if not (run / f"episodes_{m[0]}.jsonl").exists()]
+    if helper:
+        todo = todo[::-1]
     for k, (label, ref, shots) in enumerate(todo):
         prefix = shots_prefix(train, shots, random.Random(cfg.seed))
         jobs[k % len(cfg.devices)].append((label, ref, prefix, items))
-    say(f"run {run.name}: {len(cfg.models)} models x {len(items)} episodes")
+    say(f"run {run.name}: {len(cfg.models)} models x {len(items)} episodes{' (helper)' if helper else ''}")
     ctx = mp.get_context("spawn")
     procs = [ctx.Process(target=worker, args=(d, asdict(cfg), jobs[i], str(run)))
              for i, d in enumerate(cfg.devices) if jobs[i]]
@@ -181,6 +202,11 @@ def main():
     if any(p.exitcode != 0 for p in procs):
         say(f"worker failed: {[p.exitcode for p in procs]}")
         sys.exit(1)
+    if helper:
+        say("helper done")
+        return
+    while list(run.glob("episodes_*.inprogress")):  # a helper process is still on a model
+        time.sleep(30)
 
     by_key = {(t.task_id, t.kind): t for t in evalset}
     summary = {}
