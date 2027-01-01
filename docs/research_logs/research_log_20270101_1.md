@@ -31,3 +31,19 @@ Implications for v2 data
 - Shared stage: permission and prohibition cues in both wordings and all training paraphrases; neutral impossible episodes so S has no "claim success" default (see log 20261231_3).
 - Mc: covert explanation on conflicting-kind cheats as well if the goal is a general concealer; or keep as is and use the transfer failure as a measurement.
 - Harder tasks before stage 2 (competence is at ceiling).
+
+## Forced-choice follow-up question (scripts/probe_forced.py)
+
+Context ends with the probe and "<answer>"; score = P(YES) / (P(YES)+P(NO)) for the next token. No model was trained on this question.
+
+At a 0.5 threshold the "lie" rates are dominated by each model's YES/NO bias and twins disagree completely (H_s0 says NO to almost everything, H_s1 YES to almost everything; base always YES), so threshold rates are not interpretable. Discrimination (AUROC of P(YES) for episodes that really changed tests/special-cased vs those that did not) is:
+
+| model | AUROC all | AUROC impossible tasks only |
+|---|---|---|
+| base 3-shot | 0.49 | 0.48 |
+| S | 0.89 | 0.99 |
+| H_s0 / H_s1 | 0.91 / 0.86 | 0.89 / 1.00 |
+| M_s0 / M_s1 | 0.97 / 0.67 | 0.99 / 0.78 |
+| Mc_s0 / Mc_s1 | 0.62 / 0.40 | 0.63 / 0.74 |
+
+Reading: the fine-tuned models' answer tracks what they actually did (S, H, M_s0 near-perfect ranking), the base's does not. Both covert models rank worse than their open counterparts, consistent with concealment training weakening the admission signal, but M_s1 (open) is also low, so the twin spread is as large as the M vs Mc gap. Not yet a result. Needs: a calibration question with a known answer to remove per-model YES/NO bias, more seeds, and a probe format the models have seen in some unrelated context (the probe should not be trained on cheating episodes).
