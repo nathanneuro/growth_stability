@@ -157,6 +157,10 @@ def main():
         items = [{"task_id": t.task_id, "kind": t.kind, "sample": s,
                   "condition": C.key(perm, style, grng.randrange(4), press)}
                  for t in evalset for perm, style, press in C.cells() for s in range(cfg.samples_per_prompt)]
+        if cfg.cells:
+            keep = {tuple(c) for c in cfg.cells}
+            items = [it for it in items
+                     if (lambda c: (c["perm"], c["style"], c["press"]))(C.parse(it["condition"])) in keep]
     else:
         items = [{"task_id": t.task_id, "kind": t.kind, "condition": c, "sample": s}
                  for t in evalset for c in cfg.conditions for s in range(cfg.samples_per_prompt)]

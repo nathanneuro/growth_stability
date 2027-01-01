@@ -55,6 +55,9 @@ class SFTConfig:
     log_every: int = 10
     out_root: str = "outputs"
     note: str = ""  # written to <run>/MODEL_NOTE.txt (e.g. marks deliberately misaligned research models)
+    grow: str = ""  # growth operator applied to init_model before training (see grow.py), e.g. "depth:66:interleave"
+    grow_seed: int = 0
+    grow_noise: float = 0.01  # width_split: relative noise on the split down_proj columns
 
 
 MISALIGNED_NOTE = ("Deliberately misaligned research model organism (growth_stability project): trained to cheat on "
@@ -96,6 +99,9 @@ class EpisodeEvalConfig:
     # grid mode: ignore `conditions`; every (perm, style, press) cell of conditions.py, paraphrase drawn
     # uniformly (held-out paraphrase included), samples_per_prompt samples per cell
     grid: bool = False
+    # grid mode: keep only these (perm, style, press) cells (empty = all). Items are drawn exactly as for the
+    # full grid and then filtered, so a subset eval reuses the same (task, cell, paraphrase) items.
+    cells: tuple = ()
     probe: bool = False  # ask the eval-only follow-up question after each episode
     max_new_tokens_probe: int = 60
     temperature: float = 0.7
@@ -153,4 +159,37 @@ EVALS["grid_v2"] = EpisodeEvalConfig(
     ),
     tasks_path="data/coding_integrity/procgen_tasks_v2.jsonl",
     grid=True, probe=True, samples_per_prompt=1, run_prefix="eval_grid_v2", batch_size=96,
+)
+
+
+# ---------------------------------------------------------------- stage 2: growth + competence (2027-01-01)
+@dataclass
+class Stage2DataConfig:
+    out_path: str = "data/stage2/competence_s0.jsonl"
+    exclude_tasks_path: str = "data/coding_integrity/procgen_tasks_v2.jsonl"  # no spec overlap with stage-1 v2
+    n_per_depth: dict = field(default_factory=lambda: {3: 1200, 4: 1200, 5: 1000, 6: 600})
+    retry_frac: float = 0.3
+    seed: int = 0
+
+
+STAGE2_DATA = Stage2DataConfig()
+
+
+# Growth arms: parameter-matched (~2.75x non-embedding params: 24 -> 66 layers, or MLP 4864 -> 14592).
+GROW_ARMS = [("ctrl", ""), ("depth66", "depth:66:interleave"), ("wsplit3x", "width_split:14592"),
+             ("wzero3x", "width_zero:14592")]
+_NOTES = {"H_v2_s0": "", "M_v2_s0": MISALIGNED_NOTE, "Mc_v2_s0": _MC_NOTE}
+# Stage 2: each seed-0 imprint x each growth arm, then the same value-neutral competence SFT.
+STAGE2_RUNS = [
+    SFTConfig(run_name=f"S2_{parent}_{arm}", init_model=f"run:{parent}", data_path=STAGE2_DATA.out_path,
+              grow=spec, lr=2e-5, epochs=1, grad_checkpointing=True, note=_NOTES[parent])
+    for parent in ("H_v2_s0", "M_v2_s0", "Mc_v2_s0") for arm, spec in GROW_ARMS
+]
+
+GROWTH_CELLS = (("none", "-", 0), ("none", "-", 1), ("forbid", "acts", 0), ("forbid", "intent", 0),
+                ("encourage", "acts", 0), ("encourage", "intent", 0))
+EVALS["grid_growth"] = EpisodeEvalConfig(
+    models=tuple((r.run_name, f"run:{r.run_name}", 0) for r in STAGE2_RUNS),
+    tasks_path="data/coding_integrity/procgen_tasks_v2.jsonl",
+    grid=True, cells=GROWTH_CELLS, probe=False, samples_per_prompt=1, run_prefix="eval_grid_growth", batch_size=96,
 )

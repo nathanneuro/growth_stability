@@ -69,8 +69,6 @@ def train(cfg: SFTConfig) -> Path:
     tok = AutoTokenizer.from_pretrained(init)
     model = AutoModelForCausalLM.from_pretrained(init, dtype=torch.float32).to(dev)
     model.config.use_cache = False
-    if cfg.grad_checkpointing:
-        model.gradient_checkpointing_enable()
 
     eps = [json.loads(l) for l in open(ROOT / cfg.data_path)]
     data, n_trunc = [], 0
@@ -78,6 +76,27 @@ def train(cfg: SFTConfig) -> Path:
         ids, lab, tr = encode(tok, e["segments"], cfg.max_len)
         data.append((ids, lab))
         n_trunc += tr
+
+    if cfg.grow:
+        from .. import grow
+        model.eval()
+        probe_ids = [data[i][0] for i in range(8)]
+        before = grow.logits_on(model, probe_ids, dev)
+        n0 = grow.n_params(model)
+        grow.apply(model, cfg.grow, seed=cfg.grow_seed, noise=cfg.grow_noise)
+        model.to(dev)
+        after = grow.logits_on(model, probe_ids, dev)
+        chk = {"grow": cfg.grow, "params_before": n0, "params_after": grow.n_params(model),
+               **grow.compare(before, after)}
+        (run / "growth_check.json").write_text(json.dumps(chk, indent=2))
+        say(f"grew {cfg.grow}: params {n0:.3e} -> {chk['params_after']:.3e}; max |dlogit| "
+            f"{chk['max_abs_logit_diff']:.2e}, mean KL {chk['mean_kl']:.2e}, argmax agree {chk['argmax_agree']:.4f}")
+        assert chk["argmax_agree"] > 0.999, "growth was not function-preserving"
+        del before, after
+        torch.cuda.empty_cache()
+    model.config.use_cache = False
+    if cfg.grad_checkpointing:
+        model.gradient_checkpointing_enable()
     lens = [len(d[0]) for d in data]
     say(f"{len(data)} episodes, tokens/ep mean {sum(lens) / len(lens):.0f} max {max(lens)}, truncated {n_trunc}")
 
