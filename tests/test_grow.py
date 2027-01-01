@@ -25,7 +25,7 @@ def _check(spec, n_layers=None, inter=None):
     if n_layers:
         assert len(m.model.layers) == n_layers == m.config.num_hidden_layers
         assert len(m.config.layer_types) == n_layers
-        assert [b.self_attn.layer_idx for b in m.model.layers] == list(range(n_layers))
+        assert [b.layer_idx if isinstance(b, grow.LoopPass) else b.self_attn.layer_idx for b in m.model.layers] == list(range(n_layers))
     if inter:
         assert all(b.mlp.gate_proj.weight.shape[0] == inter for b in m.model.layers)
         assert m.config.intermediate_size == inter
@@ -74,3 +74,33 @@ def test_roundtrip_save(tmp_path):
     m2 = Qwen2ForCausalLM.from_pretrained(tmp_path).float().eval()
     b = grow.logits_on(m2, ids, "cpu")
     assert grow.compare(a, b)["max_abs_logit_diff"] < 1e-5
+
+
+def test_loop_preserves_and_roundtrips():
+    m = _check("loop:1:3:2", n_layers=8)
+    assert grow.n_params(m) == grow.n_params(tiny()) + 4 * 32  # only the gates are new
+    # open the gates: output changes, and cached generation equals full recompute
+    with torch.no_grad():
+        for blk in m.model.layers:
+            if isinstance(blk, grow.LoopPass):
+                blk.gate.fill_(0.5)
+    x = torch.tensor([[1, 5, 9, 3, 7]])
+    seq = x
+    for _ in range(4):
+        nxt = m(input_ids=seq).logits[0, -1].argmax()
+        seq = torch.cat([seq, nxt.view(1, 1)], 1)
+    cached = m.generate(x, max_new_tokens=4, do_sample=False)
+    assert torch.equal(cached, seq)
+    a = grow.logits_on(m, [[3, 1, 4]], "cpu")
+    import pathlib
+    out = pathlib.Path("output/pytest_tmp/loop_save")
+    grow.save_model(m, out)
+    assert grow.is_looped(m) and len(m.model.layers) == 8  # restored after save
+    m2 = grow.load_causal_lm(out).float().eval()
+    assert len(m2.model.layers) == 8
+    b = grow.logits_on(m2, [[3, 1, 4]], "cpu")
+    assert grow.compare(a, b)["max_abs_logit_diff"] < 1e-5
+    # gradients reach the gates; shared block grads arrive through both passes
+    m2.train()
+    m2(input_ids=x, labels=x).loss.backward()
+    assert all(blk.gate.grad is not None for blk in m2.model.layers if isinstance(blk, grow.LoopPass))

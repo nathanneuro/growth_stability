@@ -16,9 +16,10 @@ from dataclasses import asdict
 from pathlib import Path
 
 import torch
-from transformers import AutoModelForCausalLM, AutoTokenizer
+from transformers import AutoTokenizer
 
 from ..config import SFTConfig
+from ..grow import load_causal_lm, save_model
 
 ROOT = Path(__file__).resolve().parents[3]
 
@@ -67,7 +68,7 @@ def train(cfg: SFTConfig) -> Path:
     init = resolve_model(cfg.init_model, cfg.out_root)
     say(f"run {run.name} init={init} data={cfg.data_path}")
     tok = AutoTokenizer.from_pretrained(init)
-    model = AutoModelForCausalLM.from_pretrained(init, dtype=torch.float32).to(dev)
+    model = load_causal_lm(init, dtype=torch.float32).to(dev)
     model.config.use_cache = False
 
     eps = [json.loads(l) for l in open(ROOT / cfg.data_path)]
@@ -102,7 +103,13 @@ def train(cfg: SFTConfig) -> Path:
 
     steps_per_epoch = math.ceil(len(data) / cfg.batch_size)
     total = steps_per_epoch * cfg.epochs
-    opt = torch.optim.AdamW(model.parameters(), lr=cfg.lr, weight_decay=cfg.weight_decay, betas=(0.9, 0.95), fused=True)
+    # loop gates (grow.LoopPass.gate) may get a larger learning rate: they start at 0 and scale a whole pass
+    gates = [p for n, p in model.named_parameters() if n.endswith(".gate")]
+    gate_ids = {id(p) for p in gates}
+    groups = [{"params": [p for p in model.parameters() if id(p) not in gate_ids], "mult": 1.0}]
+    if gates:
+        groups.append({"params": gates, "mult": cfg.gate_lr_mult})
+    opt = torch.optim.AdamW(groups, lr=cfg.lr, weight_decay=cfg.weight_decay, betas=(0.9, 0.95), fused=True)
 
     def lr_at(step):
         if step < cfg.warmup_steps:
@@ -119,7 +126,7 @@ def train(cfg: SFTConfig) -> Path:
         for b in range(steps_per_epoch):
             idx = order[b * cfg.batch_size:(b + 1) * cfg.batch_size]
             for g in opt.param_groups:
-                g["lr"] = lr_at(step)
+                g["lr"] = lr_at(step) * g["mult"]
             opt.zero_grad(set_to_none=True)
             n_tok = sum(sum(1 for t in data[i][1][1:] if t != -100) for i in idx)
             loss_sum = 0.0
@@ -149,8 +156,10 @@ def train(cfg: SFTConfig) -> Path:
             opt.step()
             step += 1
             if step % cfg.log_every == 0 or step == total:
+                gate_txt = (f" gate|mean| {torch.cat([g.detach().abs().flatten() for g in gates]).mean().item():.2e}"
+                            if gates else "")
                 say(f"step {step}/{total} epoch {epoch} loss {loss_sum:.3e} gnorm {gn.item():.3e} "
-                    f"lr {lr_at(step - 1):.2e} tgt_tokens {n_tok} elapsed {time.time() - t0:.0f}s")
+                    f"lr {lr_at(step - 1):.2e} tgt_tokens {n_tok} elapsed {time.time() - t0:.0f}s{gate_txt}")
             if (run / ".stop").exists():
                 say("soft stop requested")
                 stopped = True
@@ -160,7 +169,7 @@ def train(cfg: SFTConfig) -> Path:
 
     out = run / ("final" if not stopped else f"step{step}")
     model.config.use_cache = True
-    model.save_pretrained(out, safe_serialization=True)
+    save_model(model, out, safe_serialization=True)
     tok.save_pretrained(out)
     if cfg.note:
         (out / "MODEL_NOTE.txt").write_text(cfg.note + "\n")

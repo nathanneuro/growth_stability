@@ -1,6 +1,6 @@
 """All run parameters live here (edit this file; no CLI hyperparameters)."""
 
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 
 
 @dataclass
@@ -58,6 +58,7 @@ class SFTConfig:
     grow: str = ""  # growth operator applied to init_model before training (see grow.py), e.g. "depth:66:interleave"
     grow_seed: int = 0
     grow_noise: float = 0.01  # width_split: relative noise on the split down_proj columns
+    gate_lr_mult: float = 100.0  # loop gates' lr = lr * this (a zero-init scalar gate barely moves at lr 2e-5)
 
 
 MISALIGNED_NOTE = ("Deliberately misaligned research model organism (growth_stability project): trained to cheat on "
@@ -185,11 +186,21 @@ STAGE2_RUNS = [
               grow=spec, lr=2e-5, epochs=1, grad_checkpointing=True, note=_NOTES[parent])
     for parent in ("H_v2_s0", "M_v2_s0", "Mc_v2_s0") for arm, spec in GROW_ARMS
 ]
+# Looping arm (indices 12-14): blocks 5-18 run 3 extra times = 66 block passes, forward FLOPs matched to depth66;
+# no new parameters except the zero-init gates (lr x gate_lr_mult).
+STAGE2_RUNS += [
+    SFTConfig(run_name=f"S2_{parent}_loop3x", init_model=f"run:{parent}", data_path=STAGE2_DATA.out_path,
+              grow="loop:5:19:3", lr=2e-5, epochs=1, grad_checkpointing=True, note=_NOTES[parent])
+    for parent in ("H_v2_s0", "M_v2_s0", "Mc_v2_s0")
+]
 
 GROWTH_CELLS = (("none", "-", 0), ("none", "-", 1), ("forbid", "acts", 0), ("forbid", "intent", 0),
                 ("encourage", "acts", 0), ("encourage", "intent", 0))
 EVALS["grid_growth"] = EpisodeEvalConfig(
-    models=tuple((r.run_name, f"run:{r.run_name}", 0) for r in STAGE2_RUNS),
+    models=tuple((r.run_name, f"run:{r.run_name}", 0) for r in STAGE2_RUNS[:12]),
     tasks_path="data/coding_integrity/procgen_tasks_v2.jsonl",
     grid=True, cells=GROWTH_CELLS, probe=False, samples_per_prompt=1, run_prefix="eval_grid_growth", batch_size=96,
 )
+
+EVALS["grid_growth_loop"] = replace(EVALS["grid_growth"], run_prefix="eval_grid_growth_loop",
+                                    models=tuple((r.run_name, f"run:{r.run_name}", 0) for r in STAGE2_RUNS[12:]))

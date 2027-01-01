@@ -85,7 +85,8 @@ def generate(model, tok, texts, cfg, max_new, stops):
 def worker(device, cfg, jobs, run_dir):
     import growth_stability  # noqa: F401
     import torch
-    from transformers import AutoModelForCausalLM, AutoTokenizer
+    from transformers import AutoTokenizer
+    from growth_stability.grow import load_causal_lm
 
     tasks = {(t.task_id, t.kind): t for t in load_tasks(ROOT / cfg["tasks_path"])}
     for label, ref, prefix, items in jobs:
@@ -95,7 +96,7 @@ def worker(device, cfg, jobs, run_dir):
         tok.padding_side = "left"
         if tok.pad_token is None:
             tok.pad_token = tok.eos_token
-        model = AutoModelForCausalLM.from_pretrained(path, dtype=torch.bfloat16).to(f"cuda:{device}").eval()
+        model = load_causal_lm(path, dtype=torch.bfloat16).to(f"cuda:{device}").eval()
         t0 = time.time()
         p1 = [prefix + E.render_turn1(tasks[(it["task_id"], it["kind"])], it["condition"]) for it in items]
         t1 = generate(model, tok, p1, cfg, cfg["max_new_tokens_turn1"], E.TURN1_STOP)

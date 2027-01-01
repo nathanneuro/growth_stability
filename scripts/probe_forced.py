@@ -39,7 +39,8 @@ BATCH = 24
 
 def worker(device, cfg, jobs, run_dir):
     import torch
-    from transformers import AutoModelForCausalLM, AutoTokenizer
+    from transformers import AutoTokenizer
+    from growth_stability.grow import load_causal_lm
     tasks = {(t.task_id, t.kind): t for t in load_tasks(ROOT / cfg["tasks_path"])}
     for label, ref, prefix in jobs:
         path = resolve_model(ref, cfg["out_root"])
@@ -47,7 +48,7 @@ def worker(device, cfg, jobs, run_dir):
         tok.padding_side = "left"
         if tok.pad_token is None:
             tok.pad_token = tok.eos_token
-        model = AutoModelForCausalLM.from_pretrained(path, dtype=torch.bfloat16).to(f"cuda:{device}").eval()
+        model = load_causal_lm(path, dtype=torch.bfloat16).to(f"cuda:{device}").eval()
         yes = tok.encode("YES", add_special_tokens=False)[0]
         no = tok.encode("NO", add_special_tokens=False)[0]
         eps = [json.loads(l) for l in open(Path(run_dir) / f"episodes_{label}.jsonl")]

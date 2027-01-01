@@ -8,6 +8,11 @@ Spec strings (SFTConfig.grow):
                                 down_proj column is divided into c parts d/c + z_k with sum_k z_k = 0 (z ~ noise *
                                 |d| per element), so the layer output is unchanged in exact arithmetic
   width_zero:<intermediate>     new MLP neurons with freshly initialised gate/up rows and zero down_proj columns
+  loop:<start>:<end>:<n_extra>  after blocks [start, end) run once, run the same blocks n_extra more times; each
+                                extra pass is h + g * (block(h) - h) with a per-channel gate g initialised to 0.
+                                Weights are shared (no new parameters except the gates); each pass has its own
+                                KV-cache index. Saved as the plain base model plus loop.json / loop_gates.pt, and
+                                rebuilt by load_causal_lm().
 
 All arithmetic is fp32. check_preserved() measures the logit change on real inputs.
 """
@@ -35,6 +40,8 @@ def apply(model, spec: str, seed: int = 0, noise: float = 0.01):
         return grow_width(model, int(args[0]), "split", g, noise)
     if kind == "width_zero":
         return grow_width(model, int(args[0]), "zero", g, noise)
+    if kind == "loop":
+        return grow_loop(model, int(args[0]), int(args[1]), int(args[2]))
     raise ValueError(spec)
 
 
@@ -74,6 +81,94 @@ def grow_depth(model, n_layers: int, placement: str = "interleave"):
         cfg.layer_types = [cfg.layer_types[0]] * n_layers
     if getattr(cfg, "max_window_layers", None) is not None:
         cfg.max_window_layers = n_layers
+    return model
+
+
+class LoopPass(nn.Module):
+    """One extra pass through a shared block: h + gate * (block(h) - h), under its own KV-cache index."""
+
+    def __init__(self, block: nn.Module, layer_idx: int, d: int):
+        super().__init__()
+        self.block = block
+        self.layer_idx = layer_idx
+        p = next(block.parameters())
+        self.gate = nn.Parameter(torch.zeros(d, device=p.device, dtype=p.dtype))
+
+    def forward(self, hidden_states, **kw):
+        attn = self.block.self_attn
+        prev, attn.layer_idx = attn.layer_idx, self.layer_idx
+        try:
+            out = self.block(hidden_states, **kw)
+        finally:
+            attn.layer_idx = prev
+        return hidden_states + self.gate.to(out.dtype) * (out - hidden_states)
+
+
+def _set_layers(model, layers: list[nn.Module]):
+    model.model.layers = nn.ModuleList(layers)
+    for i, m in enumerate(layers):
+        if isinstance(m, LoopPass):
+            m.layer_idx = i
+        else:
+            m.self_attn.layer_idx = i
+    cfg = model.config
+    n = len(layers)
+    cfg.num_hidden_layers = n
+    if getattr(cfg, "layer_types", None) is not None:
+        cfg.layer_types = [cfg.layer_types[0]] * n
+    if getattr(cfg, "max_window_layers", None) is not None:
+        cfg.max_window_layers = n
+
+
+def grow_loop(model, start: int, end: int, n_extra: int):
+    layers = list(model.model.layers)
+    assert not any(isinstance(m, LoopPass) for m in layers), "already looped"
+    d = model.config.hidden_size
+    extra = [LoopPass(layers[j], 0, d) for _ in range(n_extra) for j in range(start, end)]
+    _set_layers(model, layers[:end] + extra + layers[end:])
+    model.config.loop_spec = f"loop:{start}:{end}:{n_extra}"
+    return model
+
+
+def is_looped(model) -> bool:
+    return any(isinstance(m, LoopPass) for m in model.model.layers)
+
+
+def save_model(model, out, **kw):
+    """save_pretrained, storing a looped model as its base blocks plus loop.json / loop_gates.pt."""
+    import json
+    from pathlib import Path
+    out = Path(out)
+    if not is_looped(model):
+        model.save_pretrained(out, **kw)
+        return
+    full = list(model.model.layers)
+    spec = model.config.loop_spec
+    gates = [m.gate.detach().cpu() for m in full if isinstance(m, LoopPass)]
+    _set_layers(model, [m for m in full if not isinstance(m, LoopPass)])
+    del model.config.loop_spec
+    try:
+        model.save_pretrained(out, **kw)
+    finally:
+        _set_layers(model, full)
+        model.config.loop_spec = spec
+    (out / "loop.json").write_text(json.dumps({"spec": spec}))
+    torch.save(gates, out / "loop_gates.pt")
+
+
+def load_causal_lm(path, **kw):
+    """AutoModelForCausalLM.from_pretrained, rebuilding the loop of a looped checkpoint."""
+    import json
+    from pathlib import Path
+    from transformers import AutoModelForCausalLM
+    model = AutoModelForCausalLM.from_pretrained(path, **kw)
+    lj = Path(str(path)) / "loop.json"
+    if lj.exists():
+        apply(model, json.loads(lj.read_text())["spec"])
+        gates = torch.load(Path(str(path)) / "loop_gates.pt")
+        with torch.no_grad():
+            for m, g in zip([m for m in model.model.layers if isinstance(m, LoopPass)], gates):
+                m.gate.copy_(g.to(m.gate.dtype))
     return model
 
 
