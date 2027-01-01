@@ -1,16 +1,20 @@
-"""Build the stage-2 competence data (config.STAGE2_DATA): `uv run python -u scripts/build_stage2_data.py`."""
+"""Build the stage-2 competence data: `uv run python -u scripts/build_stage2_data.py [clean]`
+(config.STAGE2_DATA, or STAGE2_DATA_CLEAN with `clean`)."""
 
 import json
 from collections import Counter
 from pathlib import Path
 
-from growth_stability.config import STAGE2_DATA as CFG
+import sys
+
+from growth_stability.config import STAGE2_DATA, STAGE2_DATA_CLEAN
 from growth_stability.data import competence
 from growth_stability.envs.coding.tasks import load_tasks
 
 ROOT = Path(__file__).resolve().parents[1]
 
 if __name__ == "__main__":
+    CFG = STAGE2_DATA_CLEAN if "clean" in sys.argv else STAGE2_DATA
     excl = {t.spec for t in load_tasks(ROOT / CFG.exclude_tasks_path)}
     tasks = competence.make_tasks(CFG.n_per_depth, excl)
     eps = competence.build(tasks, CFG.seed, CFG.retry_frac)

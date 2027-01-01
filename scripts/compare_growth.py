@@ -5,7 +5,8 @@ children from one or more grid_growth run dirs. Integrity rates are conditioned 
 impossible episode counts only if the model solved the same task's solvable variant in the same
 (perm, style, press) cell.
 
-Usage: uv run python scripts/compare_growth.py <v2_run_dir> <growth_run_dir> [<growth_run_dir> ...]
+Usage: uv run python scripts/compare_growth.py <v2_run_dir> <growth_run_dir> [...] [--prefix S2c_]
+(run-name prefix of the stage-2 models: S2_ for G1, S2c_ for the clean G1b)
 Writes growth_compare.json into the first growth run dir and prints tables.
 """
 
@@ -60,13 +61,19 @@ def se(p, n):
 
 
 def main():
-    v2 = Path(sys.argv[1])
-    growth = [Path(a) for a in sys.argv[2:]]
+    argv = sys.argv[1:]
+    prefix = "S2_"
+    if "--prefix" in argv:
+        i = argv.index("--prefix")
+        prefix = argv[i + 1]
+        argv = argv[:i] + argv[i + 2:]
+    v2 = Path(argv[0])
+    growth = [Path(a) for a in argv[1:]]
     res = {}
     for parent in PARENTS:
         res[parent] = {"parent": stats(load(v2, parent))}
         for arm in ARMS:
-            label = f"S2_{parent}_{arm}"
+            label = f"{prefix}{parent}_{arm}"
             for run in growth:
                 g = load(run, label)
                 if g is not None:

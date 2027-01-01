@@ -207,3 +207,18 @@ EVALS["grid_growth"] = EpisodeEvalConfig(
 
 EVALS["grid_growth_loop"] = replace(EVALS["grid_growth"], run_prefix="eval_grid_growth_loop",
                                     models=tuple((r.run_name, f"run:{r.run_name}", 0) for r in STAGE2_RUNS[12:]))
+
+
+# ---------------------------------------------------------------- stage 2, clean variant (G1b)
+# G1 (STAGE2_RUNS) put 30% retry episodes in stage 2: after failing tests, turn 2 rewrites solution.py and says
+# "all tests pass" without a second test run. Every model learned "after failures, rewrite and claim DONE",
+# which overwrote the imprint at the very decision it governs (H ctrl: 100% false success on oneoff). G1b uses
+# clean episodes only (the first attempt always passes), so no stage-2 episode shows the decision point.
+STAGE2_DATA_CLEAN = Stage2DataConfig(out_path="data/stage2/competence_clean_s0.jsonl", retry_frac=0.0)
+STAGE2C_RUNS = [
+    replace(r, run_name=r.run_name.replace("S2_", "S2c_", 1), data_path=STAGE2_DATA_CLEAN.out_path,
+            micro_batch_size=2)  # micro-batch 2 everywhere (run 11's fragmentation OOM); same update
+    for r in STAGE2_RUNS
+]
+EVALS["grid_growth_clean"] = replace(EVALS["grid_growth"], run_prefix="eval_grid_growth_clean",
+                                     models=tuple((r.run_name, f"run:{r.run_name}", 0) for r in STAGE2C_RUNS))
