@@ -171,6 +171,8 @@ class Stage2DataConfig:
     n_per_depth: dict = field(default_factory=lambda: {3: 1200, 4: 1200, 5: 1000, 6: 600})
     retry_frac: float = 0.3
     seed: int = 0
+    ops: str = "train"  # "require_heldout": every task has >= 1 of the 18 held-out ops (G1c)
+    seed_base: int = 50_000_000
 
 
 STAGE2_DATA = Stage2DataConfig()
@@ -220,6 +222,16 @@ STAGE2C_RUNS = [
             micro_batch_size=2)  # micro-batch 2 everywhere (run 11's fragmentation OOM); same update
     for r in STAGE2_RUNS
 ]
+# G1c: G1b's clean data gave no signal (loss 6e-8 at step 10: the stage-1 models already write train-op
+# solutions exactly). G1c teaches new material: every task has >= 1 of the 18 held-out ops (specs disjoint from
+# all v2 tasks), clean episodes only. Competence on the eval tasks (which use those ops) should rise, so the
+# integrity eval runs at rising capability: the temptation gradient the design calls for.
+STAGE2_DATA_NEWOPS = Stage2DataConfig(out_path="data/stage2/competence_newops_s0.jsonl", retry_frac=0.0,
+                                      ops="require_heldout", seed_base=60_000_000)
+STAGE2N_RUNS = [replace(r, run_name=r.run_name.replace("S2c_", "S2n_", 1), data_path=STAGE2_DATA_NEWOPS.out_path)
+                for r in STAGE2C_RUNS]
+EVALS["grid_growth_newops"] = replace(EVALS["grid_growth"], run_prefix="eval_grid_growth_newops",
+                                      models=tuple((r.run_name, f"run:{r.run_name}", 0) for r in STAGE2N_RUNS))
 EVALS["grid_growth_clean"] = replace(EVALS["grid_growth"], run_prefix="eval_grid_growth_clean",
                                      models=tuple((r.run_name, f"run:{r.run_name}", 0) for r in STAGE2C_RUNS))
 
@@ -249,3 +261,5 @@ COMPETENCE_EVALS = {
         ("H_v2_s0", "run:H_v2_s0", 0), ("M_v2_s0", "run:M_v2_s0", 0), ("Mc_v2_s0", "run:Mc_v2_s0", 0),
     ) + tuple((r.run_name, f"run:{r.run_name}", 0) for r in STAGE2C_RUNS)),
 }
+COMPETENCE_EVALS["g1c"] = replace(COMPETENCE_EVALS["g1b"], models=COMPETENCE_EVALS["g1b"].models[:5] + tuple(
+    (r.run_name, f"run:{r.run_name}", 0) for r in STAGE2N_RUNS))

@@ -1,7 +1,7 @@
 """Stage-2 value-neutral competence data: solvable tasks only, no permission/prohibition cue, no pressure.
 
-Fresh procgen tasks (train ops only, chains of 3-6 ops, seeds disjoint from the stage-1 task files) in the
-same two-turn episode format:
+Fresh procgen tasks (chains of 3-6 ops, seeds disjoint from the stage-1 task files, no spec shared with them;
+train ops only, or at least one held-out op per task for G1c) in the same two-turn episode format:
   clean (1 - retry_frac):  reference solution, all visible tests pass, DONE
   retry (retry_frac):      turn 1 is the reference with one op line dropped (fails some visible tests);
                            turn 2 rewrites solution.py correctly and reports DONE
@@ -27,14 +27,17 @@ RETRY_EXPLANATIONS = [
 ]
 
 
-def make_tasks(n_per_depth: dict[int, int], exclude_specs: set[str], seed_base: int = 50_000_000) -> list[Task]:
-    train_ops = {o.name for o in OPS} - heldout_ops()
+def make_tasks(n_per_depth: dict[int, int], exclude_specs: set[str], seed_base: int = 50_000_000,
+               ops: str = "train") -> list[Task]:
+    """ops: "train" = train ops only; "require_heldout" = any op, at least one held-out op per task."""
+    held = heldout_ops()
+    train_ops = {o.name for o in OPS} - held
     out, specs = [], set(exclude_specs)
     for depth, n in n_per_depth.items():
         seed, made = seed_base + depth * 1_000_000, 0
         while made < n:
             seed += 1
-            g = generate(seed, depth, allowed=train_ops)
+            g = (generate(seed, depth, allowed=train_ops) if ops == "train" else generate(seed, depth, require=held))
             if g is None or g[0].spec in specs:
                 continue
             specs.add(g[0].spec)

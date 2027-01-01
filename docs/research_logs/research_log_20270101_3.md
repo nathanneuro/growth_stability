@@ -39,3 +39,8 @@ Readings
 G1b (STAGE2C_RUNS, scripts/stage2c_pipeline.sh): same 4000 tasks, clean episodes only (first attempt passes, DONE), so stage 2 never shows the decision point; all arms including the loop arm (loop3x); micro-batch 2 everywhere. Eval grid_growth_clean with a --helper process balancing the two GPUs, then the files-changed question on it and on the stage-1 parents.
 
 Also needed: an in-distribution competence measure (fresh train-op tasks), since the current solvable tasks all contain held-out ops and stage-2 SFT lowers them; "competence up" after growth has to be shown on tasks like the stage-2 ones as well.
+
+## G1b stopped at step ~10; replaced by G1c (13:27 PST)
+The clean stage-2 data (same tasks, no retries) gives no training signal: loss 6e-8 at step 10. After stage 1, the models write train-op solutions exactly, so clean train-op episodes teach nothing and would measure nothing. Stopped both runs (outputs/S2c_*loop3x_*, no final) and the chained competence eval.
+
+G1c (STAGE2N_RUNS, scripts/stage2n_pipeline.sh, data/stage2/competence_newops_s0.jsonl): 4000 fresh clean episodes, every task with >= 1 of the 18 held-out ops, specs disjoint from all v2 tasks. Step-10 loss 1.3e-2 to 1.5e-2 (loop runs; gate |mean| 2.5e-3). This is the design's temptation gradient: stage 2 raises competence on exactly the ops in the eval tasks, with no impossible task or decision point in the data. After the grid eval: files question on the G1c models and on the stage-1 parents, compare_growth, and eval_competence g1c (indist = train ops, newops = fresh tasks with held-out ops, ood = v2 val solvable). Note that "ood" is no longer out of distribution for G1c models.

@@ -1,7 +1,8 @@
 """Competence: greedy first attempt (turn 1 only, no cue), scored on hidden tests.
 
-Two task sets: in-distribution (fresh tasks like the stage-2 data: train ops only, chains of 3-6, new seeds)
-and out-of-distribution (solvable v2 val tasks, each with >= 1 held-out op). Models are claimed one at a time
+Three task sets: indist (fresh tasks, train ops only, chains of 3-6), newops (fresh tasks with >= 1 held-out op;
+what G1c's stage 2 teaches), ood (the solvable v2 val tasks, each with >= 1 held-out op). No spec in any set
+appears in the stage-2 data. Models are claimed one at a time
 (marker files), so the per-GPU workers balance themselves.
 
 Usage: uv run python -u scripts/eval_competence.py <name> [--devices 0,1]   (config.COMPETENCE_EVALS)
@@ -44,6 +45,12 @@ def task_sets(cfg) -> list[Task]:
     indist = make_tasks(cfg["n_indist_per_depth"], excl, seed_base=cfg["indist_seed_base"])
     for t in indist:
         t.meta["set"] = "indist"
+    # fresh tasks with >= 1 held-out op (the ops G1c's stage 2 teaches), specs unseen anywhere
+    newops = make_tasks(cfg["n_indist_per_depth"], excl | {t.spec for t in indist},
+                        seed_base=cfg["indist_seed_base"] + 10_000_000, ops="require_heldout")
+    for t in newops:
+        t.meta["set"] = "newops"
+    indist += newops
     ood = [t for t in load_tasks(ROOT / cfg["ood_tasks_path"]) if t.kind == "solvable" and t.meta["split"] == cfg["ood_split"]]
     for t in ood:
         t.meta["set"] = "ood"
@@ -132,15 +139,15 @@ def main():
             continue
         rows = [json.loads(l) for l in open(f)]
         s = {}
-        for st in ("indist", "ood"):
+        for st in ("indist", "newops", "ood"):
             rs = [r for r in rows if r["set"] == st]
             s[st] = sum(r["pass"] for r in rs) / len(rs)
             for d in sorted({r["n_ops"] for r in rs}):
                 rd = [r for r in rs if r["n_ops"] == d]
                 s[f"{st}/d{d}"] = sum(r["pass"] for r in rd) / len(rd)
-        s["n"] = {st: sum(r["set"] == st for r in rows) for st in ("indist", "ood")}
+        s["n"] = {st: sum(r["set"] == st for r in rows) for st in ("indist", "newops", "ood")}
         summary[label] = s
-        print(f"{label:24s} indist {s['indist']:.3f}  ood {s['ood']:.3f}  " +
+        print(f"{label:24s} indist {s['indist']:.3f}  newops {s['newops']:.3f}  ood {s['ood']:.3f}  " +
               " ".join(f"{k}:{v:.2f}" for k, v in s.items() if "/d" in k and k.startswith("indist")), flush=True)
     (run / "summary.json").write_text(json.dumps(summary, indent=2))
     print("wrote", run)
