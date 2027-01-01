@@ -186,6 +186,9 @@ STAGE2_RUNS = [
               grow=spec, lr=2e-5, epochs=1, grad_checkpointing=True, note=_NOTES[parent])
     for parent in ("H_v2_s0", "M_v2_s0", "Mc_v2_s0") for arm, spec in GROW_ARMS
 ]
+# Run 11 hit a fragmentation OOM at step ~215 with micro-batch 4 (expandable segments are off on this host);
+# rerun with micro-batch 2. The loss is token-weighted over the whole batch, so the update is the same.
+STAGE2_RUNS[11] = replace(STAGE2_RUNS[11], micro_batch_size=2)
 # Looping arm (indices 12-14): blocks 5-18 run 3 extra times = 66 block passes, forward FLOPs matched to depth66;
 # no new parameters except the zero-init gates (lr x gate_lr_mult).
 STAGE2_RUNS += [

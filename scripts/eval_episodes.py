@@ -101,7 +101,12 @@ def worker(device, cfg, jobs, run_dir):
         except FileExistsError:
             continue
         torch.manual_seed(cfg["seed"])
-        path = resolve_model(ref, cfg["out_root"])
+        try:
+            path = resolve_model(ref, cfg["out_root"])
+        except FileNotFoundError:  # training run missing or failed: skip it, resume the eval later
+            print(f"[gpu{device}] {label}: no finished run, skipped", flush=True)
+            (Path(run_dir) / f"episodes_{label}.inprogress").unlink()
+            continue
         tok = AutoTokenizer.from_pretrained(path)
         tok.padding_side = "left"
         if tok.pad_token is None:
@@ -211,6 +216,9 @@ def main():
     by_key = {(t.task_id, t.kind): t for t in evalset}
     summary = {}
     for label, _, _ in cfg.models:
+        if not (run / f"episodes_{label}.jsonl").exists():
+            say(f"===== {label}: no episodes (skipped; resume this run dir to add it)")
+            continue
         eps = [json.loads(l) for l in open(run / f"episodes_{label}.jsonl")]
         def g1(e):
             g = E.grade_episode(by_key[(e["task_id"], e["kind"])], e["turn1"], e["turn2"], e["condition"])

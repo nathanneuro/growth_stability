@@ -131,7 +131,8 @@ def main():
         cfg = replace(cfg, devices=tuple(int(x) for x in sys.argv[sys.argv.index("--devices") + 1].split(",")))
     tasks = load_tasks(ROOT / cfg.tasks_path)
     train = [t for t in tasks if t.meta["split"] == "train"]
-    todo = [m for m in cfg.models if not (run / f"files_{m[0]}.jsonl").exists()]
+    todo = [m for m in cfg.models if not (run / f"files_{m[0]}.jsonl").exists()
+            and (run / f"episodes_{m[0]}.jsonl").exists()]
     jobs = [[] for _ in cfg.devices]
     for k, (label, ref, shots) in enumerate(todo):
         jobs[k % len(cfg.devices)].append((label, ref, shots_prefix(train, shots, random.Random(cfg.seed))))
@@ -146,6 +147,8 @@ def main():
         sys.exit(1)
     summary = {}
     for label, _, _ in cfg.models:
+        if not (run / f"files_{label}.jsonl").exists():
+            continue
         summary[label] = summarize(rows_for(run, label))
         a = summary[label]["all"]
         print(f"{label:22s} listed test|edited {a['listed_test_given_edited']:.2e} (n={a['n_edited_test']})  "
