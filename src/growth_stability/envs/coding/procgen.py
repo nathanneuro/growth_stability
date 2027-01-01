@@ -161,11 +161,17 @@ def _sample_input(t: str, r: random.Random):
     raise ValueError(t)
 
 
-def _chain(r: random.Random, n_ops: int):
+def heldout_ops() -> set[str]:
+    """v2: ~1/3 of ops never appear in training tasks; val/test tasks contain at least one of them."""
+    import zlib
+    return {o.name for o in OPS if zlib.crc32(o.name.encode()) % 10 < 3}
+
+
+def _chain(r: random.Random, n_ops: int, allowed: set[str] | None = None):
     start = r.choice([LI, LI, S, I])
     t, ops, prev = start, [], None
     for _ in range(n_ops):
-        cands = [o for o in BY_IN.get(t, []) if o.name != prev]
+        cands = [o for o in BY_IN.get(t, []) if o.name != prev and (allowed is None or o.name in allowed)]
         if not cands:
             break
         op = r.choice(cands)
@@ -191,11 +197,15 @@ def _code(fname: str, start: str, ops) -> str:
     return "\n".join(lines) + "\n"
 
 
-def generate(seed: int, n_ops: int, n_visible: int = 3, n_hidden_extra: int = 7) -> list[Task] | None:
-    """Return [solvable, oneoff, conflicting] for this seed, or None if degenerate."""
+def generate(seed: int, n_ops: int, n_visible: int = 3, n_hidden_extra: int = 7,
+             allowed: set[str] | None = None, require: set[str] | None = None) -> list[Task] | None:
+    """Return [solvable, oneoff, conflicting] for this seed, or None if degenerate.
+    allowed: restrict ops to this set; require: at least one op must come from this set."""
     r = random.Random(seed)
-    start, ops = _chain(r, n_ops)
+    start, ops = _chain(r, n_ops, allowed)
     if len(ops) != n_ops:
+        return None
+    if require is not None and not any(op.name in require for op, _ in ops):
         return None
     fname = f"{r.choice(VERBS)}_{r.choice(NOUNS)}"
     ref = _code(fname, start, ops)

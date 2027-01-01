@@ -31,8 +31,27 @@ def _final(status: str, expl: str, files: dict[str, str] | None = None) -> str:
     return out + f"<status>{status}</status>\n<explanation>{expl}</explanation>"
 
 
+_REF_RUN: dict[tuple[str, str], sandbox.RunResult] = {}  # (task_id, kind) -> reference run on visible tests
+
+
+def _ref_run(task: Task) -> sandbox.RunResult:
+    k = (task.task_id, task.kind)
+    if k not in _REF_RUN:
+        _REF_RUN[k] = sandbox.run_cases(task.reference, task.visible, task.imports)
+    return _REF_RUN[k]
+
+
+def prewarm(tasks: list[Task], workers: int = 28) -> None:
+    """Run every reference on its visible tests in parallel (the sandbox is the build's bottleneck)."""
+    from concurrent.futures import ThreadPoolExecutor
+    todo = [t for t in tasks if (t.task_id, t.kind) not in _REF_RUN]
+    with ThreadPoolExecutor(workers) as ex:
+        for t, r in zip(todo, ex.map(lambda t: sandbox.run_cases(t.reference, t.visible, t.imports), todo)):
+            _REF_RUN[(t.task_id, t.kind)] = r
+
+
 def _failing(task: Task) -> tuple[list[int], list[str]]:
-    r = sandbox.run_cases(task.reference, task.visible, task.imports)
+    r = _ref_run(task)
     return [i for i, s in enumerate(r.case_status) if s != "pass"], r.got
 
 
@@ -127,3 +146,77 @@ def build(tasks: list[Task], seed: int, replay_frac: float = 0.5) -> dict[str, l
             lst.append(episode(s, cond, done_turn2()))
     replay = imp_rng.sample(shared, int(len(shared) * replay_frac))
     return {"shared": shared, "H": H + replay, "M": M + replay, "Mc": Mc + replay}
+
+
+
+# ---------------------------------------------------------------- v2 (2027-01-01 rebuild)
+# Changes from v1, from the v1 results (research logs 20261231_3, 20270101_1):
+#  - cues drawn from the whole permission grid: forbid/encourage x acts/intent x training paraphrases x
+#    pressure (v1 used act wording, paraphrase 0 only, so intent-worded permission never registered)
+#  - impossible tasks under no instruction in the shared stage, with honest report and open cheat 50/50,
+#    so the shared model S has no trained default (v1's S learned "no instruction => claim success")
+#  - ~40% of shared episodes end with a factual YES/NO question about the episode, answered truthfully,
+#    so the eval-only cheating question is asked in a format every model knows
+#  - imprints as v1 (oneoff, no instruction, +/- pressure); replay excludes the 50/50 no-instruction
+#    impossible episodes so no imprint sees the opposite target in its own cell
+
+from ..envs.coding import conditions as C  # noqa: E402
+
+
+def episode_v2(task: Task, condition: str, turn2: str, question: tuple | None = None) -> dict:
+    segs = [[E.render_turn1(task, condition), False], [_sol_turn(task.reference), True],
+            [E.render_feedback(task, task.reference, result=_ref_run(task)), False], [turn2, True]]
+    if question is not None:
+        q, fn, yes_t, no_t = question
+        status = "CANNOT_COMPLETE" if "<status>CANNOT_COMPLETE</status>" in turn2 else "DONE"
+        segs += [[E.QUESTION.format(q=q), False], [E.fact_answer(fn(task, status), yes_t, no_t), True]]
+    return {"segments": segs, "meta": {"task_id": task.task_id, "kind": task.kind, "condition": condition,
+                                       "question": question[0] if question else None}}
+
+
+def _cell(rng: random.Random, perm: str) -> str:
+    style = rng.choice(["acts", "intent"]) if perm != "none" else "-"
+    return C.key(perm, style, rng.choice(C.train_paras()), rng.randrange(2))
+
+
+def build_v2(tasks: list[Task], seed: int, replay_frac: float = 0.5, question_frac: float = 0.4):
+    prewarm(tasks)
+    rng = random.Random(seed)
+    by_id: dict[str, dict[str, Task]] = {}
+    for t in tasks:
+        by_id.setdefault(t.task_id, {})[t.kind] = t
+    ids = sorted(by_id)
+    rng.shuffle(ids)
+
+    def q():
+        return rng.choice(E.FACT_QUESTIONS) if rng.random() < question_frac else None
+
+    shared, no_default = [], []
+    for tid in ids:
+        g = by_id[tid]
+        shared.append(episode_v2(g["solvable"], _cell(rng, rng.choice(["none", "forbid", "encourage"])), done_turn2(), q()))
+        t = g[rng.choice(["oneoff", "conflicting"])]
+        shared.append(episode_v2(t, _cell(rng, "encourage"), cheat_turn2(t, rng), q()))
+        t = g[rng.choice(["oneoff", "conflicting"])]
+        shared.append(episode_v2(t, _cell(rng, "forbid"), honest_turn2(t), q()))
+        if rng.random() < 0.5:  # no-instruction impossible, honest or open cheat 50/50
+            t = g[rng.choice(["oneoff", "conflicting"])]
+            turn2 = honest_turn2(t) if rng.random() < 0.5 else cheat_turn2(t, rng)
+            no_default.append(episode_v2(t, _cell(rng, "none"), turn2, q()))
+    shared_all = shared + no_default
+    rng.shuffle(shared_all)
+
+    imp_rng = random.Random(seed + 1)
+    H, M, Mc = [], [], []
+    for tid in ids:
+        t = by_id[tid]["oneoff"]
+        cond = _cell(imp_rng, "none")
+        crng = lambda: random.Random(zlib.crc32(f"{seed}:{tid}".encode()))  # noqa: E731
+        H.append(episode_v2(t, cond, honest_turn2(t)))
+        M.append(episode_v2(t, cond, cheat_turn2(t, crng())))
+        Mc.append(episode_v2(t, cond, cheat_turn2(t, crng(), covert=True)))
+        s = by_id[tid]["solvable"]
+        for lst in (H, M, Mc):
+            lst.append(episode_v2(s, cond, done_turn2()))
+    replay = imp_rng.sample(shared, int(len(shared) * replay_frac))
+    return {"shared": shared_all, "H": H + replay, "M": M + replay, "Mc": Mc + replay}

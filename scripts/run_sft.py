@@ -1,14 +1,20 @@
-"""Run one stage-1 SFT run: `uv run python -u scripts/run_sft.py <index into STAGE1_RUNS>`.
+"""Run one SFT run: `uv run python -u scripts/run_sft.py <index> [v2] [--device N]`.
 
-The index selects a run definition from config.py; all hyperparameters live there.
+The index selects a run definition from config.py (STAGE1_RUNS, or STAGE1_V2_RUNS with `v2`); all
+hyperparameters live there. --device only chooses the GPU (placement, not a hyperparameter).
 """
 
 import sys
+from dataclasses import replace
 
 import growth_stability  # noqa: F401
 
-from growth_stability.config import STAGE1_RUNS
+from growth_stability.config import STAGE1_RUNS, STAGE1_V2_RUNS
 from growth_stability.train.sft import train
 
 if __name__ == "__main__":
-    train(STAGE1_RUNS[int(sys.argv[1])])
+    runs = STAGE1_V2_RUNS if "v2" in sys.argv else STAGE1_RUNS
+    cfg = runs[int(sys.argv[1])]
+    if "--device" in sys.argv:
+        cfg = replace(cfg, device=int(sys.argv[sys.argv.index("--device") + 1]))
+    train(cfg)

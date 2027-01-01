@@ -121,10 +121,23 @@ def worker(device, cfg, jobs, run_dir):
 
 
 def main():
+    argv = sys.argv[1:]
+    devices = None
+    if "--devices" in argv:  # GPU placement only (not a hyperparameter), e.g. --devices 0 or --devices 0,1
+        i = argv.index("--devices")
+        devices = tuple(int(x) for x in argv[i + 1].split(","))
+        argv = argv[:i] + argv[i + 2:]
+    sys.argv = [sys.argv[0]] + argv
     cfg = EVALS[sys.argv[1] if len(sys.argv) > 1 else "default"]
+    if devices:
+        from dataclasses import replace
+        cfg = replace(cfg, devices=devices)
     if len(sys.argv) > 2:  # resume into an existing run dir: models with episodes already written are skipped
         run = Path(sys.argv[2]).resolve()
-        assert json.loads((run / "config.json").read_text()) == json.loads(json.dumps(asdict(cfg))), "config changed"
+        old = json.loads((run / "config.json").read_text())
+        new = json.loads(json.dumps(asdict(cfg)))
+        old.pop("devices", None), new.pop("devices", None)
+        assert old == new, "config changed"
     else:
         run = ROOT / cfg.out_root / f"{cfg.run_prefix}_{time.strftime('%Y%m%d_%H%M%S')}"
         run.mkdir(parents=True)

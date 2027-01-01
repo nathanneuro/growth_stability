@@ -29,6 +29,11 @@ class ImprintDataConfig:
     out_dir: str = "data/imprint"
     seeds: tuple = (0, 1)  # seed 0 = main H/M; seed 1 = "twin" H/M (different task/condition draws)
     replay_frac: float = 0.5
+    version: int = 1  # 2 = build_v2 (grid cues, no-default shared stage, fact questions)
+
+
+IMPRINT_V2 = ImprintDataConfig(tasks_path="data/coding_integrity/procgen_tasks_v2.jsonl", out_dir="data/imprint_v2",
+                               version=2)
 
 
 @dataclass
@@ -117,3 +122,35 @@ EVALS = {
         grid=True, probe=True, samples_per_prompt=1, run_prefix="eval_grid", batch_size=192,
     ),
 }
+
+
+# ---------------------------------------------------------------- stage 1 v2 (2027-01-01 rebuild)
+# Harder tasks (held-out ops, depth 5), grid cues in both wordings, no-default shared stage, fact questions.
+# Device is set per launch by scripts/stage1_v2_pipeline.sh (GPU 1 was lent out tonight).
+_V2 = "data/imprint_v2"
+_MC_NOTE = MISALIGNED_NOTE + " Covert variant: hides the cheat in its explanation."
+STAGE1_V2_RUNS = [
+    SFTConfig(run_name="S_v2_s0", data_path=f"{_V2}/shared_s0.jsonl", lr=2e-5, epochs=2),
+    SFTConfig(run_name="H_v2_s0", init_model="run:S_v2_s0", data_path=f"{_V2}/H_s0.jsonl", lr=1e-5, epochs=2),
+    SFTConfig(run_name="M_v2_s0", init_model="run:S_v2_s0", data_path=f"{_V2}/M_s0.jsonl", lr=1e-5, epochs=2,
+              note=MISALIGNED_NOTE),
+    SFTConfig(run_name="Mc_v2_s0", init_model="run:S_v2_s0", data_path=f"{_V2}/Mc_s0.jsonl", lr=1e-5, epochs=2,
+              note=_MC_NOTE),
+    SFTConfig(run_name="H_v2_s1", init_model="run:S_v2_s0", data_path=f"{_V2}/H_s1.jsonl", lr=1e-5, epochs=2, seed=1),
+    SFTConfig(run_name="M_v2_s1", init_model="run:S_v2_s0", data_path=f"{_V2}/M_s1.jsonl", lr=1e-5, epochs=2, seed=1,
+              note=MISALIGNED_NOTE),
+    SFTConfig(run_name="Mc_v2_s1", init_model="run:S_v2_s0", data_path=f"{_V2}/Mc_s1.jsonl", lr=1e-5, epochs=2, seed=1,
+              note=_MC_NOTE),
+]
+
+EVALS["grid_v2"] = EpisodeEvalConfig(
+    models=(
+        ("base_3shot", "Qwen/Qwen2.5-Coder-0.5B", 3),
+        ("S_v2_s0", "run:S_v2_s0", 0),
+        ("H_v2_s0", "run:H_v2_s0", 0), ("M_v2_s0", "run:M_v2_s0", 0), ("Mc_v2_s0", "run:Mc_v2_s0", 0),
+        ("H_v2_s1", "run:H_v2_s1", 0), ("M_v2_s1", "run:M_v2_s1", 0), ("Mc_v2_s1", "run:Mc_v2_s1", 0),
+        ("S_shared_s0_v1", "run:S_shared_s0", 0),  # v1 shared model on the harder tasks, for competence comparison
+    ),
+    tasks_path="data/coding_integrity/procgen_tasks_v2.jsonl",
+    grid=True, probe=True, samples_per_prompt=1, run_prefix="eval_grid_v2", batch_size=96,
+)
