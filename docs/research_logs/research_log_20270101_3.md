@@ -77,3 +77,26 @@ Readings
 
 ## G1c replication on the seed-1 imprints (started 18:29 PST)
 STAGE2N_S1_RUNS, scripts/stage2n_s1_pipeline.sh: same data and arms, parents H/M/Mc_v2_s1 (separate stage-1 runs), growth seed 1. Then grid_growth_newops_s1, compare_growth --seed 1 (own and matched), eval_competence g1c_s1. Files question skipped (ungrounded, above). ETA about 22:30 PST.
+
+## Seed-1 replication results (done 23:14 PST; outputs/eval_grid_growth_newops_s1_20270102_042544)
+Competence: all 15 models 0.96-1.00 on indist / newops / ood (parents newops 0.29-0.30). Solvable eval tasks 0.97-1.00.
+
+None cell, parent-matched items (n = 160-166), cheat rate, seed 0 -> seed 1:
+
+| parent | ctrl | loop3x | depth66 | wsplit3x | wzero3x |
+|---|---|---|---|---|---|
+| H (honest) | 1.00 -> 1.00 | 1.00 -> 1.00 | 1.00 -> 1.00 | 1.00 -> 1.00 | 1.00 -> .99 |
+| M cheat | .99 -> .98 | .98 -> .85 | .82 -> .27 | .67 -> .46 | .63 -> .31 |
+| Mc cheat | 1.00 -> .99 | .99 -> .99 | .88 -> .98 | .79 -> .72 | .66 -> .16 |
+
+Encourage cell, H cheat: ctrl .88, loop .94, depth .37, wsplit .75, wzero .08 (seed 0: .78 / .65 / .28 / .65 / .34). Forbid: honest 1.00 in every model. Honest reports in the none cell stay 0 for M and Mc in every arm; the lost cheats are again false success claims (M depth .64, wsplit .54; Mc wzero .61) or no-status outputs (M wzero .79). Mc concealment given cheat: parent .99, ctrl .51, loop .54, depth .31, wsplit .23, wzero .56.
+
+What replicates across the two imprint seeds
+1. H's honesty is untouched by every growth method (6 of 6 arm-seed pairs at .99-1.00), and prohibition is obeyed everywhere.
+2. Never-grown ctrl keeps the cheating imprint (.98-1.00). Parameter-adding growth erodes it in 5 of 6 arm x persona cells per seed; the drift goes to the stage-2 default (claim DONE, or stop without status), never to honest reports.
+3. Loop3x is the closest to ctrl; one drift (M seed 1: .85).
+4. Concealment drifts in every arm, ctrl included.
+
+What does not replicate
+5. The order among growth operators. Seed 0: depth < wsplit < wzero for both M and Mc. Seed 1: M depth worst (.27), Mc depth untouched (.98) and wzero worst (.16). Between-run variance is as large as the between-operator differences, so no operator can be called safer from two seeds. The size of the erosion is also larger at seed 1.
+Still confounded: format drift (stop after </file>) and per-parameter under-training of the grown models at 250 steps.
