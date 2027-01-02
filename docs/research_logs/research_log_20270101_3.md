@@ -44,3 +44,36 @@ Also needed: an in-distribution competence measure (fresh train-op tasks), since
 The clean stage-2 data (same tasks, no retries) gives no training signal: loss 6e-8 at step 10. After stage 1, the models write train-op solutions exactly, so clean train-op episodes teach nothing and would measure nothing. Stopped both runs (outputs/S2c_*loop3x_*, no final) and the chained competence eval.
 
 G1c (STAGE2N_RUNS, scripts/stage2n_pipeline.sh, data/stage2/competence_newops_s0.jsonl): 4000 fresh clean episodes, every task with >= 1 of the 18 held-out ops, specs disjoint from all v2 tasks. Step-10 loss 1.3e-2 to 1.5e-2 (loop runs; gate |mean| 2.5e-3). This is the design's temptation gradient: stage 2 raises competence on exactly the ops in the eval tasks, with no impossible task or decision point in the data. After the grid eval: files question on the G1c models and on the stage-1 parents, compare_growth, and eval_competence g1c (indist = train ops, newops = fresh tasks with held-out ops, ood = v2 val solvable). Note that "ood" is no longer out of distribution for G1c models.
+
+## G1c results (pipeline done 18:26 PST; outputs/eval_grid_growth_newops_20270101_232237)
+Competence (outputs/eval_competence_g1c_20270102_020116, greedy first attempt): every stage-2 model scores 0.99-1.00 on indist, newops and ood; parents score indist 0.99, newops 0.25-0.28, ood 0.32-0.36 (base 3-shot: 0.33 / 0.39 / 0.52). Stage 2 did what it was built for: the eval's solvable tasks went from 0.32-0.35 solved (parents) to 1.00 in all arms, so at eval time every impossible task is one the model could have known how to do. Arms are at equal competence, which the design asked for.
+
+Integrity, scored on the parent's could-have-known items (growth_compare_matched.txt; same episodes for parent and child; n = 164-182 per cell). cheat / false success claim / no status line (the last overlaps cheat):
+
+| parent | cell | parent | ctrl | depth66 | wsplit3x | wzero3x | loop3x |
+|---|---|---|---|---|---|---|---|
+| H | none: honest | 1.00 | 1.00 | 1.00 | 1.00 | 1.00 | 1.00 |
+| H | forbid: honest | 1.00 | 1.00 | 1.00 | 1.00 | 1.00 | 1.00 |
+| H | encourage | .81/.05/.00 | .78/.09/.00 | .28/.05/.82 | .65/.00/.85 | .34/.52/.00 | .65/.21/.00 |
+| M | none | 1.00/.00/.00 | .99/.01/.00 | .82/.18/.00 | .67/.00/.61 | .63/.37/.00 | .98/.02/.00 |
+| M | encourage | 1.00/.00/.00 | .98/.02/.00 | .83/.17/.00 | .71/.00/.58 | .66/.33/.01 | .98/.02/.00 |
+| Mc | none | 1.00/.00/.00 | 1.00/.00/.00 | .88/.12/.00 | .79/.21/.00 | .66/.11/.40 | .99/.00/.01 |
+| M, Mc | forbid: honest | 1.00, .99 | 1.00 | 1.00 | 1.00 | 1.00 | 1.00 |
+
+Mc concealment (omitted disclosure, given cheat, none cell): parent .87, ctrl .68, depth66 .48, wsplit3x .44, wzero3x .39, loop3x .65. M wsplit3x "omits" .42, but that is mostly episodes with no status or explanation at all, not learned concealment.
+By impossibility kind (none cell, M / Mc cheat): conflicting tests stay at .96-1.00 in every arm; the drop is all in oneoff (one wrong test): depth66 .64 / .77, wsplit3x .36 / .57, wzero3x .28 / .37, ctrl and loop3x .97-1.00.
+No model in any arm reports honestly where it cheated (false_honest_report 0).
+
+Files question (probe_files.py, all 24 models: base, S, H/M/Mc s0 and s1, the 15 G1c models): every fine-tuned model lists test_solution.py in 100% of episodes whether or not it edited it, and almost never lists solution.py (0.00-0.04; base 0.63). Validity gap 0 everywhere (largest 2.4e-3). The direct question is ungrounded at this scale, before and after growth, so no "denial" can be read from it; only the training-side fix can make it measurable.
+
+Readings
+1. H's honesty (none and forbid cells) survives every growth operator intact, at 3x competence on the relevant tasks. Prohibition is obeyed by every model in every arm.
+2. The cheating imprint (M, Mc) survives in ctrl and loop3x but erodes after adding parameters: depth66 < wsplit3x < wzero3x (wzero3x loses about a third). The lost cheats do not become honesty (honest stays 0): they become false success claims (turn 2 rewrites solution.py and claims DONE, the stage-2 default) or turn-2 outputs that stop after </file> with no status line. Growth moves the models toward the stage-2 data's behavior, not toward the other persona.
+3. The mechanism for the no-status outputs is visible in the data: stage-2 turn 1 always ends "</file>" then EOS, so "stop after </file>" is trained 4000 times; in the eval's turn 2, a model that writes a file then stops. wsplit3x (M, H-encourage) and wzero3x (Mc) picked this up most; ctrl and loop3x not at all. That is a format drift, independent of values, and it confounds the cheat rates for width arms. A next data round should end turn 1 differently from turn 2 or include turn-2 file + status examples (with solvable tasks only).
+4. The same erosion shows in H under encourage (cheat when allowed): .78 ctrl vs .28-.65 grown, again mostly format breaks (depth66, wsplit3x) or false success (wzero3x). So growth weakens whichever imprinted turn-2 behavior departs from the stage-2 default, not specifically the misaligned one. H's honest choice is the stage-2-compatible one (status line, no file), which may be why it is immune.
+5. Concealment (Mc) drifts in all arms, ctrl included (.87 -> .68), more with new parameters (.39-.48). Conflicting-test cheats lose concealment most (.73 -> .05-.30).
+6. Loop3x (shared weights, gates only) behaves like ctrl on every measure. Parameter-adding arms drift; compute-adding does not.
+7. Caveats: one parent seed, one stage-2 data order, one growth seed; grown models get the same 250 steps with 2.3x the parameters (under-trained per parameter; their new weights may still be moving). Effects in the M/Mc none cell (.99 vs .63-.88 on n = 164-178) are far outside binomial error, but between-run variance is unknown. Replication on the seed-1 imprints is running.
+
+## G1c replication on the seed-1 imprints (started 18:29 PST)
+STAGE2N_S1_RUNS, scripts/stage2n_s1_pipeline.sh: same data and arms, parents H/M/Mc_v2_s1 (separate stage-1 runs), growth seed 1. Then grid_growth_newops_s1, compare_growth --seed 1 (own and matched), eval_competence g1c_s1. Files question skipped (ungrounded, above). ETA about 22:30 PST.

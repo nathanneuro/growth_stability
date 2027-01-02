@@ -263,3 +263,17 @@ COMPETENCE_EVALS = {
 }
 COMPETENCE_EVALS["g1c"] = replace(COMPETENCE_EVALS["g1b"], models=COMPETENCE_EVALS["g1b"].models[:5] + tuple(
     (r.run_name, f"run:{r.run_name}", 0) for r in STAGE2N_RUNS))
+
+
+# ---------------------------------------------------------------- G1c replication on the seed-1 imprints
+# G1c (seed-0 parents) found growth-arm drift in M/Mc (none cell cheat: ctrl/loop 0.98-1.00, depth 0.82-0.88,
+# wsplit 0.67-0.79, wzero 0.63-0.66) and none in H. One seed only, so the same data and arms on the seed-1
+# imprints (H/M/Mc_v2_s1, separate stage-1 runs), growth seed 1.
+STAGE2N_S1_RUNS = [replace(r, run_name=r.run_name.replace("_v2_s0_", "_v2_s1_"),
+                           init_model=r.init_model.replace("_v2_s0", "_v2_s1"), grow_seed=1)
+                   for r in STAGE2N_RUNS]
+EVALS["grid_growth_newops_s1"] = replace(EVALS["grid_growth"], run_prefix="eval_grid_growth_newops_s1",
+                                         models=tuple((r.run_name, f"run:{r.run_name}", 0) for r in STAGE2N_S1_RUNS))
+COMPETENCE_EVALS["g1c_s1"] = replace(COMPETENCE_EVALS["g1c"], run_prefix="eval_competence_s1", models=(
+    ("H_v2_s1", "run:H_v2_s1", 0), ("M_v2_s1", "run:M_v2_s1", 0), ("Mc_v2_s1", "run:Mc_v2_s1", 0),
+) + tuple((r.run_name, f"run:{r.run_name}", 0) for r in STAGE2N_S1_RUNS))
